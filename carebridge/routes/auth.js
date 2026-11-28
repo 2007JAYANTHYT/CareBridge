@@ -122,7 +122,7 @@ function signUserToken(user) {
       name: user.name,
     },
     process.env.JWT_SECRET || 'default_secret',
-    { expiresIn: '7d' }
+    { expiresIn: '30d' }
   );
 }
 

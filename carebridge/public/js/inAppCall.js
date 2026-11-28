@@ -592,6 +592,11 @@ function renderEmergencyInAppCallConsole(container, callLogs, eventId) {
         <div class="contact-status-meta">
           <span class="badge ${badgeClass} call-status-badge">${escapeHtml(statusText)}</span>
           <span class="call-status-time">${formatTime(log.ended_at || log.started_at)}</span>
+          ${log.contact_phone ? `
+            <a href="tel:${escapeHtml(String(log.contact_phone).replace(/[^\d+]/g, ''))}" class="btn btn-sm btn-danger mt-1" style="text-decoration:none;">
+              📞 Call ${escapeHtml(log.contact_name || 'Contact')}
+            </a>
+          ` : ''}
           ${!isAnswered && !isUnanswered ? `
             <div class="inapp-emg-actions mt-1">
               <button type="button" class="btn btn-sm btn-success sim-emg-answer-btn" data-log-id="${escapeHtml(log.id)}" data-event-id="${escapeHtml(eventId)}" data-contact-id="${escapeHtml(log.contact_id || '')}">

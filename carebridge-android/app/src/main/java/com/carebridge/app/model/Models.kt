@@ -33,6 +33,7 @@ data class UserProfile(
     val allergies: String = "None",
     val connectionCode: String = "",
     val accessToken: String = "",
+    val refreshToken: String = "",
     val roleConfirmed: Boolean = true
 )
 

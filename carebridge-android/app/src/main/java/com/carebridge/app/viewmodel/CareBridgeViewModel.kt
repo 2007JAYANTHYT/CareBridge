@@ -19,6 +19,7 @@ import com.carebridge.app.data.EmailConfirmationRequiredException
 import com.carebridge.app.data.OAUTH_REDIRECT_URI
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.*
+import com.carebridge.app.voice.ReminderAlarmScheduler
 import com.carebridge.app.voice.VoiceAssistantManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +66,7 @@ data class CareBridgeUiState(
     val otpPendingEmail: String? = null,
     val pendingGoogleUser: UserProfile? = null,
     val googleAuthUrlEvent: String? = null,
+    val emergencyDialNumberEvent: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -81,6 +83,91 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
 
     private var callTimerRunning = false
     private var sosCancelled = false
+    private var schedulerStarted = false
+    private val autoTriggeredReminderIds = mutableSetOf<Long>()
+
+    init {
+        val saved = repo.loadSavedSession()
+        if (saved != null) {
+            if (!saved.roleConfirmed) {
+                _uiState.update {
+                    it.copy(
+                        pendingGoogleUser = saved,
+                        language = saved.preferredLanguage
+                    )
+                }
+            } else {
+                val defaultTab = if (saved.role == UserRole.CAREGIVER) MainTab.CAREGIVER else MainTab.DASHBOARD
+                _uiState.update {
+                    it.copy(
+                        user = saved,
+                        language = saved.preferredLanguage,
+                        activeTab = defaultTab
+                    )
+                }
+                viewModelScope.launch {
+                    val refreshed = repo.refreshSavedSessionIfNeeded(saved)
+                    _uiState.update { it.copy(user = refreshed, language = refreshed.preferredLanguage) }
+                    refreshAll()
+                    startScheduledReminderMonitor()
+                }
+            }
+        }
+    }
+
+    private fun startScheduledReminderMonitor() {
+        if (schedulerStarted) return
+        schedulerStarted = true
+        viewModelScope.launch {
+            var tick = 0
+            while (true) {
+                val user = _uiState.value.user
+                if (user != null && user.role == UserRole.PATIENT) {
+                    if (tick > 0 && tick % 4 == 0) {
+                        runCatching { repo.getReminders(user) }.onSuccess { latest ->
+                            _uiState.update { it.copy(reminders = latest) }
+                            ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), latest)
+                        }
+                    }
+                    if (_uiState.value.activeCall == null) {
+                        val now = System.currentTimeMillis()
+                        val due = _uiState.value.reminders.firstOrNull { rem ->
+                            (rem.status == "pending" || rem.status == "snoozed") &&
+                                rem.id !in autoTriggeredReminderIds &&
+                                rem.scheduledTimeMillis <= now &&
+                                rem.windowEndMillis >= now
+                        }
+                        if (due != null) {
+                            autoTriggeredReminderIds.add(due.id)
+                            startInAppCall(due)
+                        }
+                    }
+                    tick += 1
+                }
+                delay(5000)
+            }
+        }
+    }
+
+    fun triggerReminderFromNotification(reminderId: Long) {
+        viewModelScope.launch {
+            val user = _uiState.value.user ?: repo.loadSavedSession() ?: return@launch
+            val reminders = _uiState.value.reminders.ifEmpty {
+                runCatching { repo.getReminders(user) }.getOrDefault(emptyList())
+            }
+            val match = reminders.firstOrNull { it.id == reminderId }
+                ?: reminders.firstOrNull { it.status == "pending" || it.status == "snoozed" }
+                ?: return@launch
+            if (_uiState.value.activeCall == null) {
+                autoTriggeredReminderIds.add(match.id)
+                startInAppCall(match)
+            }
+        }
+    }
+
+    fun consumeEmergencyDialNumber() {
+        _uiState.update { it.copy(emergencyDialNumberEvent = null) }
+    }
 
     fun clearBanner() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
@@ -118,6 +205,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     refreshAll()
+                    startScheduledReminderMonitor()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Login failed") }
@@ -154,6 +242,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     refreshAll()
+                    startScheduledReminderMonitor()
                 }
                 .onFailure { err ->
                     if (err is EmailConfirmationRequiredException) {
@@ -215,6 +304,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     refreshAll()
+                    startScheduledReminderMonitor()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Invalid verification code") }
@@ -286,6 +376,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                         refreshAll()
+                        startScheduledReminderMonitor()
                     }
                 }
                 .onFailure { err ->
@@ -314,6 +405,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     refreshAll()
+                    startScheduledReminderMonitor()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Could not save account role") }
@@ -322,11 +414,14 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun dismissPendingGoogleRole() {
+        repo.clearSavedSession()
         _uiState.update { it.copy(pendingGoogleUser = null, isLoading = false) }
     }
 
     fun logout() {
         endCallCleanup()
+        repo.clearSavedSession()
+        autoTriggeredReminderIds.clear()
         _uiState.value = CareBridgeUiState(isCloudMode = repo.isCloudMode)
     }
 
@@ -342,6 +437,8 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                 val emergencies = runCatching { repo.getEmergencyEvents(user) }.getOrDefault(emptyList())
                 val notifications = runCatching { repo.getNotifications(user) }.getOrDefault(emptyList())
                 val caregivers = runCatching { repo.getCaregiversForPatient(user) }.getOrDefault(emptyList())
+
+                ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), reminders)
 
                 _uiState.update {
                     it.copy(
@@ -647,6 +744,9 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         val call = _uiState.value.activeCall ?: return
         val lang = call.callLanguage
         val duration = call.elapsedSeconds
+        if (response == "remind_later") {
+            autoTriggeredReminderIds.remove(call.reminder.id)
+        }
         endCallCleanup()
 
         val confirmSpeech = Strings.buildConfirmationSpeech(lang, response)
@@ -665,6 +765,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     fun dismissCallUnanswered() {
         val user = _uiState.value.user ?: return
         val call = _uiState.value.activeCall ?: return
+        autoTriggeredReminderIds.remove(call.reminder.id)
         endCallCleanup()
 
         viewModelScope.launch {
@@ -715,21 +816,31 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             val loc = getLastKnownLocation(getApplication())
             runCatching { repo.triggerEmergencySos(user, loc?.latitude, loc?.longitude) }
                 .onSuccess { event ->
+                    val dialTarget = event.callLogs.firstOrNull { it.contactPhone.isNotBlank() }?.contactPhone
+                        ?: _uiState.value.contacts.firstOrNull { it.phone.isNotBlank() }?.phone
+                        ?: "112"
                     refreshAll()
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             activeTab = MainTab.EMERGENCY,
-                            statusMessage = "SOS Activated! Calling ${event.callLogs.size} contact(s) & alerted caregiver."
+                            emergencyDialNumberEvent = dialTarget,
+                            statusMessage = "SOS Activated! Placing emergency call to $dialTarget & alerted caregiver."
                         )
                     }
                     voiceManager.speak(
-                        "Emergency SOS activated. Calling your emergency contacts and notifying your caregiver.",
+                        "Emergency SOS activated. Calling your emergency contact and notifying your caregiver.",
                         AppLanguage.EN
                     )
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isLoading = false, errorMessage = e.message) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            emergencyDialNumberEvent = _uiState.value.contacts.firstOrNull { c -> c.phone.isNotBlank() }?.phone ?: "112",
+                            errorMessage = e.message ?: "Could not save SOS to cloud; placing direct emergency call."
+                        )
+                    }
                 }
         }
     }

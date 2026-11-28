@@ -2,9 +2,11 @@ package com.carebridge.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +56,7 @@ import com.carebridge.app.ui.screens.*
 import com.carebridge.app.ui.theme.*
 import com.carebridge.app.viewmodel.CareBridgeViewModel
 import com.carebridge.app.viewmodel.MainTab
+import com.carebridge.app.voice.ReminderAlarmScheduler
 
 class MainActivity : ComponentActivity() {
 
@@ -70,6 +73,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleAuthIntent(intent: Intent?) {
+        val remId = intent?.getLongExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, -1L) ?: -1L
+        if (remId > 0L) {
+            intent?.removeExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID)
+            viewModel.triggerReminderFromNotification(remId)
+        }
         val uriString = intent?.data?.toString() ?: return
         if (uriString.startsWith(OAUTH_REDIRECT_URI)) {
             intent.data = null
@@ -85,6 +93,7 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
             add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.CALL_PHONE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -103,6 +112,27 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
                     }.onFailure {
                         snackbarHostState.showSnackbar("No browser app found to open Google Sign-In")
+                    }
+                }
+
+                LaunchedEffect(uiState.emergencyDialNumberEvent) {
+                    val rawNumber = uiState.emergencyDialNumberEvent ?: return@LaunchedEffect
+                    viewModel.consumeEmergencyDialNumber()
+                    val dialNumber = rawNumber.replace(Regex("[^\\d+]"), "").ifBlank { "112" }
+                    val hasCallPerm = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CALL_PHONE
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val callIntent = Intent(
+                        if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL,
+                        Uri.parse("tel:$dialNumber")
+                    )
+                    runCatching {
+                        startActivity(callIntent)
+                    }.onFailure {
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNumber")))
+                        }
                     }
                 }
 

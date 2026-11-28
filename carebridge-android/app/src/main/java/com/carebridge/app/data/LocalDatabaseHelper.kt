@@ -892,7 +892,7 @@ class LocalDatabaseHelper(context: Context) :
 
         var firstReminder: MedicationReminder? = null
         slotTimes.forEach { sched ->
-            val winEnd = maxOf(sched, now) + 2 * 60 * 60 * 1000L
+            val winEnd = sched + 2 * 60 * 60 * 1000L
             val remCv = ContentValues().apply {
                 put("medication_id", medId)
                 put("patient_id", patientId)

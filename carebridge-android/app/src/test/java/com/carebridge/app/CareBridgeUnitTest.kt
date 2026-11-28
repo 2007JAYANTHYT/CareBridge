@@ -108,5 +108,11 @@ class CareBridgeUnitTest {
         val slots = LocalDatabaseHelper.computeScheduleTimestamps("08:00, 21:00", 3)
         assertEquals(6, slots.size)
         assertTrue(slots.zipWithNext().all { (a, b) -> a < b })
+
+        val nowCal = java.util.Calendar.getInstance()
+        val hhmm = String.format(java.util.Locale.US, "%02d:%02d", nowCal.get(java.util.Calendar.HOUR_OF_DAY), nowCal.get(java.util.Calendar.MINUTE))
+        val todaySlot = LocalDatabaseHelper.computeScheduleTimestamps(hhmm, 1, nowCal.timeInMillis)
+        assertEquals(1, todaySlot.size)
+        assertTrue(kotlin.math.abs(todaySlot.first() - nowCal.timeInMillis) < 65_000L)
     }
 }

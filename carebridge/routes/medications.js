@@ -84,20 +84,38 @@ function parseTimingSlots(timingStr) {
 }
 
 /**
+ * Convert a local YYYY-MM-DD date string + (hours, minutes) + client tz_offset_minutes
+ * into the exact UTC Date instant (works identically on IST laptop and UTC Render server).
+ */
+function buildScheduledUtcDate(baseDateStr, dayOffset, hours, minutes, tzOffsetMinutes) {
+  const safeOffset = Number.isFinite(Number(tzOffsetMinutes))
+    ? Number(tzOffsetMinutes)
+    : new Date().getTimezoneOffset();
+  const dateParts = String(baseDateStr || '').split('-').map((n) => parseInt(n, 10));
+  const localRef = new Date(Date.now() - safeOffset * 60000);
+  const year = dateParts.length === 3 && !Number.isNaN(dateParts[0]) ? dateParts[0] : localRef.getUTCFullYear();
+  const month = dateParts.length === 3 && !Number.isNaN(dateParts[1]) ? dateParts[1] - 1 : localRef.getUTCMonth();
+  const day = dateParts.length === 3 && !Number.isNaN(dateParts[2]) ? dateParts[2] : localRef.getUTCDate();
+  const utcWallMs = Date.UTC(year, month, day + dayOffset, hours, minutes, 0);
+  return new Date(utcWallMs + safeOffset * 60000);
+}
+
+function getLocalDateString(tzOffsetMinutes) {
+  const safeOffset = Number.isFinite(Number(tzOffsetMinutes))
+    ? Number(tzOffsetMinutes)
+    : new Date().getTimezoneOffset();
+  return new Date(Date.now() - safeOffset * 60000).toISOString().slice(0, 10);
+}
+
+/**
  * Generates medication_reminders rows for a medication based on timing and duration.
  */
-function createRemindersForMedication(medication) {
+function createRemindersForMedication(medication, tzOffsetMinutes = new Date().getTimezoneOffset()) {
   const slots = parseTimingSlots(medication.timing);
   const rawDays = parseInt(medication.duration_days, 10);
   const days = !Number.isNaN(rawDays) && rawDays > 0 ? Math.min(rawDays, 365) : 1;
 
-  const baseDateStr = medication.start_date || new Date().toISOString().slice(0, 10);
-  const dateParts = baseDateStr.split('-').map((n) => parseInt(n, 10));
-  const startUtc =
-    dateParts.length === 3 && dateParts.every((n) => !Number.isNaN(n))
-      ? new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2]))
-      : new Date();
-
+  const baseDateStr = medication.start_date || getLocalDateString(tzOffsetMinutes);
   const callLang = String(medication.call_language || 'en').trim().toLowerCase().slice(0, 2) || 'en';
   const insertStmt = db.prepare(
     `INSERT INTO medication_reminders
@@ -109,16 +127,7 @@ function createRemindersForMedication(medication) {
 
   for (let dayOffset = 0; dayOffset < days; dayOffset++) {
     for (const slot of slots) {
-      const scheduled = new Date(
-        Date.UTC(
-          startUtc.getUTCFullYear(),
-          startUtc.getUTCMonth(),
-          startUtc.getUTCDate() + dayOffset,
-          slot.hours,
-          slot.minutes,
-          0
-        )
-      );
+      const scheduled = buildScheduledUtcDate(baseDateStr, dayOffset, slot.hours, slot.minutes, tzOffsetMinutes);
       const windowStart = new Date(scheduled.getTime() - 30 * 60 * 1000);
       const windowEnd = new Date(scheduled.getTime() + 120 * 60 * 1000);
 
@@ -191,7 +200,12 @@ function handleGetTodaySchedule(req, res) {
       return res.status(404).json({ error: 'Patient not found' });
     }
 
-    const targetDate = req.query.date || new Date().toISOString().slice(0, 10);
+    const tzOffset = Number.isFinite(Number(req.query.tz_offset_minutes))
+      ? Number(req.query.tz_offset_minutes)
+      : new Date().getTimezoneOffset();
+    const targetDate = req.query.date || getLocalDateString(tzOffset);
+    const dayStartUtc = toSqliteUtc(buildScheduledUtcDate(targetDate, 0, 0, 0, tzOffset));
+    const dayEndUtc = toSqliteUtc(buildScheduledUtcDate(targetDate, 1, 0, 0, tzOffset));
 
     const schedule = db
       .prepare(
@@ -199,10 +213,11 @@ function handleGetTodaySchedule(req, res) {
          FROM medication_reminders r
          JOIN medications m ON r.medication_id = m.id
          WHERE r.patient_id = ?
-           AND date(r.scheduled_time) = date(?)
+           AND datetime(r.scheduled_time) >= datetime(?)
+           AND datetime(r.scheduled_time) < datetime(?)
          ORDER BY datetime(r.scheduled_time) ASC`
       )
-      .all(patientId, targetDate);
+      .all(patientId, dayStartUtc, dayEndUtc);
 
     const summary = {
       date: targetDate,
@@ -339,6 +354,7 @@ router.post('/', authenticateToken, (req, res) => {
       frequency = null,
       duration_days = 7,
       start_date = null,
+      tz_offset_minutes = null,
       patient_id,
       recovery_plan_id = null,
       special_instructions = null,
@@ -391,7 +407,10 @@ router.post('/', authenticateToken, (req, res) => {
       }
     }
 
-    const resolvedStartDate = start_date || new Date().toISOString().slice(0, 10);
+    const resolvedTzOffset = Number.isFinite(Number(tz_offset_minutes))
+      ? Number(tz_offset_minutes)
+      : new Date().getTimezoneOffset();
+    const resolvedStartDate = start_date || getLocalDateString(resolvedTzOffset);
     const parsedDays = parseInt(duration_days, 10);
     const resolvedDays = !Number.isNaN(parsedDays) && parsedDays > 0 ? parsedDays : 1;
 
@@ -434,7 +453,7 @@ router.post('/', authenticateToken, (req, res) => {
         .prepare('SELECT * FROM medications WHERE id = ?')
         .get(insertMed.lastInsertRowid);
 
-      const reminders = createRemindersForMedication(medication);
+      const reminders = createRemindersForMedication(medication, resolvedTzOffset);
       return { medication, reminders };
     });
 

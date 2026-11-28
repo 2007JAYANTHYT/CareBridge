@@ -1,7 +1,10 @@
 package com.carebridge.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,8 +86,18 @@ fun EmergencyScreen(
                     // Direct 112 Emergency Helpline (works anytime without waiting for caregiver)
                     OutlinedButton(
                         onClick = {
-                            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
-                            context.startActivity(dial)
+                            val hasCallPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CALL_PHONE
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val dial = Intent(
+                                if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL,
+                                Uri.parse("tel:112")
+                            )
+                            runCatching { context.startActivity(dial) }
+                                .onFailure {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))) }
+                                }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -152,11 +165,34 @@ fun EmergencyScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column {
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Text(log.contactName, fontWeight = FontWeight.Bold)
                                                 Text(log.contactPhone, fontSize = 12.sp, color = TextSecondary)
                                             }
-                                            StatusPill(log.callStatus.uppercase(), bg, fg)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                IconButton(
+                                                    onClick = {
+                                                        val dialNum = log.contactPhone.replace(Regex("[^\\d+]"), "")
+                                                        if (dialNum.isNotBlank()) {
+                                                            val hasCallPerm = ContextCompat.checkSelfPermission(
+                                                                context,
+                                                                Manifest.permission.CALL_PHONE
+                                                            ) == PackageManager.PERMISSION_GRANTED
+                                                            val intent = Intent(
+                                                                if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL,
+                                                                Uri.parse("tel:$dialNum")
+                                                            )
+                                                            runCatching { context.startActivity(intent) }
+                                                                .onFailure {
+                                                                    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNum"))) }
+                                                                }
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Default.Call, contentDescription = "Call Contact", tint = EmergencyRed)
+                                                }
+                                                StatusPill(log.callStatus.uppercase(), bg, fg)
+                                            }
                                         }
                                         if (log.callStatus == "ringing" || log.callStatus == "initiated") {
                                             Spacer(modifier = Modifier.height(8.dp))

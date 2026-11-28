@@ -598,16 +598,19 @@ function setupPatientActions() {
           });
         } else {
           // Create a quick sample medication if patient hasn't uploaded/verified a plan yet
-          const today = new Date().toISOString().slice(0, 10);
+          const nextMin = new Date(Date.now() + 60000);
+          const today = `${nextMin.getFullYear()}-${String(nextMin.getMonth() + 1).padStart(2, '0')}-${String(nextMin.getDate()).padStart(2, '0')}`;
+          const hhmm = `${String(nextMin.getHours()).padStart(2, '0')}:${String(nextMin.getMinutes()).padStart(2, '0')}`;
           const created = await apiCall('/api/medications', {
             method: 'POST',
             body: JSON.stringify({
               medicine_name: 'Amoxicillin 500mg',
               dose: '1 tablet',
-              timing: new Date(Date.now() + 60000).toISOString().slice(11, 16),
+              timing: hhmm,
               frequency: 'After food',
               duration_days: 5,
               start_date: today,
+              tz_offset_minutes: nextMin.getTimezoneOffset(),
               special_instructions: 'Take with a full glass of water after meal'
             })
           });

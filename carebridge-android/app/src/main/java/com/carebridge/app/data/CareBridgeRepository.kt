@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * Unified MediVox Repository.
@@ -21,6 +22,65 @@ class CareBridgeRepository(context: Context) {
 
     val isCloudMode: Boolean get() = supabase.isConfigured
 
+    private fun parseIsoMillis(raw: String?, fallback: Long = System.currentTimeMillis()): Long {
+        if (raw.isNullOrBlank()) return fallback
+        return runCatching { OffsetDateTime.parse(raw.trim()).toInstant().toEpochMilli() }
+            .recoverCatching { Instant.parse(raw.trim()).toEpochMilli() }
+            .getOrDefault(fallback)
+    }
+
+    fun saveSession(user: UserProfile) {
+        val json = JSONObject().apply {
+            put("id", user.id)
+            put("email", user.email)
+            put("name", user.name)
+            put("phone", user.phone)
+            put("role", user.role.value)
+            put("preferredLanguage", user.preferredLanguage.code)
+            put("bloodGroup", user.bloodGroup)
+            put("allergies", user.allergies)
+            put("connectionCode", user.connectionCode)
+            put("accessToken", user.accessToken)
+            put("refreshToken", user.refreshToken)
+            put("roleConfirmed", user.roleConfirmed)
+        }
+        authPrefs.edit().putString("saved_session_user", json.toString()).apply()
+    }
+
+    fun loadSavedSession(): UserProfile? {
+        val raw = authPrefs.getString("saved_session_user", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val id = o.optString("id")
+            if (id.isBlank()) return null
+            UserProfile(
+                id = id,
+                email = o.optString("email"),
+                name = o.optString("name", "MediVox User"),
+                phone = o.optString("phone"),
+                role = UserRole.from(o.optString("role", "patient")),
+                preferredLanguage = AppLanguage.from(o.optString("preferredLanguage", "en")),
+                bloodGroup = o.optString("bloodGroup", "O+"),
+                allergies = o.optString("allergies", "None"),
+                connectionCode = o.optString("connectionCode"),
+                accessToken = o.optString("accessToken"),
+                refreshToken = o.optString("refreshToken"),
+                roleConfirmed = o.optBoolean("roleConfirmed", true)
+            )
+        }.getOrNull()
+    }
+
+    fun clearSavedSession() {
+        authPrefs.edit().remove("saved_session_user").apply()
+    }
+
+    suspend fun refreshSavedSessionIfNeeded(current: UserProfile): UserProfile = withContext(Dispatchers.IO) {
+        if (!isCloudMode || current.refreshToken.isBlank()) return@withContext current
+        val refreshed = runCatching { supabase.refreshSession(current) }.getOrNull() ?: current
+        if (refreshed != current) saveSession(refreshed)
+        refreshed
+    }
+
     suspend fun register(
         email: String,
         password: String,
@@ -29,19 +89,23 @@ class CareBridgeRepository(context: Context) {
         role: UserRole,
         language: AppLanguage
     ): UserProfile = withContext(Dispatchers.IO) {
-        if (isCloudMode) {
+        val user = if (isCloudMode) {
             supabase.signUp(email, password, name, phone, role, language)
         } else {
             localDb.registerUser(email, password, name, phone, role, language)
         }
+        saveSession(user)
+        user
     }
 
     suspend fun login(email: String, password: String): UserProfile = withContext(Dispatchers.IO) {
-        if (isCloudMode) {
+        val user = if (isCloudMode) {
             supabase.signIn(email, password)
         } else {
             localDb.loginUser(email, password)
         }
+        saveSession(user)
+        user
     }
 
     suspend fun sendEmailOtp(email: String, role: UserRole, language: AppLanguage): String = withContext(Dispatchers.IO) {
@@ -59,7 +123,9 @@ class CareBridgeRepository(context: Context) {
             if (!isCloudMode) {
                 throw IllegalStateException("Email verification is not configured on this device yet.")
             }
-            supabase.verifyEmailOtp(cleanEmail, code, role, language)
+            val user = supabase.verifyEmailOtp(cleanEmail, code, role, language)
+            saveSession(user)
+            user
         }
 
     fun prepareGoogleSignInUrl(role: UserRole, language: AppLanguage): String? {
@@ -83,7 +149,9 @@ class CareBridgeRepository(context: Context) {
         authPrefs.edit().remove("pending_pkce_verifier").apply()
         val profile = supabase.completeOAuthCallback(callbackUri, verifier, role, lang)
         val locallyConfirmed = authPrefs.getBoolean("role_confirmed_${profile.id}", false)
-        profile.copy(roleConfirmed = profile.roleConfirmed || locallyConfirmed)
+        val resolved = profile.copy(roleConfirmed = profile.roleConfirmed || locallyConfirmed)
+        saveSession(resolved)
+        resolved
     }
 
     suspend fun isGoogleProviderEnabled(): Boolean = withContext(Dispatchers.IO) {
@@ -98,6 +166,7 @@ class CareBridgeRepository(context: Context) {
             user.copy(role = role, roleConfirmed = true)
         }
         authPrefs.edit().putBoolean("role_confirmed_${updated.id}", true).apply()
+        saveSession(updated)
         updated
     }
 
@@ -115,6 +184,7 @@ class CareBridgeRepository(context: Context) {
         } else {
             localDb.updateLanguage(user.id, language)
         }
+        saveSession(user.copy(preferredLanguage = language))
     }
 
     suspend fun getEmergencyContacts(user: UserProfile, patientId: String = user.id): List<EmergencyContact> =
@@ -332,8 +402,8 @@ class CareBridgeRepository(context: Context) {
                 val arr = supabase.getRest("medication_reminders?patient_id=eq.$patientId&order=scheduled_time.asc", user.accessToken)
                 (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    val schedMs = runCatching { Instant.parse(o.optString("scheduled_time")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
-                    val winMs = runCatching { Instant.parse(o.optString("reminder_window_end")).toEpochMilli() }.getOrDefault(schedMs + 7200000L)
+                    val schedMs = parseIsoMillis(o.optString("scheduled_time"))
+                    val winMs = parseIsoMillis(o.optString("reminder_window_end"), schedMs + 7200000L)
                     MedicationReminder(
                         id = o.optLong("id"),
                         medicationId = o.optLong("medication_id"),
@@ -447,7 +517,7 @@ class CareBridgeRepository(context: Context) {
                 val arr = supabase.getRest("medication_call_logs?patient_id=eq.$patientId&order=id.desc&limit=30", user.accessToken)
                 (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    val ts = runCatching { Instant.parse(o.optString("started_at")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
+                    val ts = parseIsoMillis(o.optString("started_at"))
                     MedicationCallLog(
                         id = o.optLong("id"),
                         reminderId = o.optLong("reminder_id"),
@@ -585,7 +655,7 @@ class CareBridgeRepository(context: Context) {
                         status = o.optString("status"),
                         latitude = if (o.isNull("latitude")) null else o.optDouble("latitude"),
                         longitude = if (o.isNull("longitude")) null else o.optDouble("longitude"),
-                        triggeredAtMillis = runCatching { Instant.parse(o.optString("triggered_at")).toEpochMilli() }.getOrDefault(System.currentTimeMillis()),
+                        triggeredAtMillis = parseIsoMillis(o.optString("triggered_at")),
                         resolutionNotes = o.optString("resolution_notes").ifBlank { null },
                         callLogs = logs
                     )
@@ -867,7 +937,7 @@ class CareBridgeRepository(context: Context) {
             val now = System.currentTimeMillis()
             val remBatch = JSONArray()
             slotTimes.forEach { schedMs ->
-                val winEnd = maxOf(schedMs, now) + 2 * 60 * 60 * 1000L
+                val winEnd = schedMs + 2 * 60 * 60 * 1000L
                 remBatch.put(JSONObject().apply {
                     put("medication_id", medId)
                     put("patient_id", patientId)
@@ -882,7 +952,7 @@ class CareBridgeRepository(context: Context) {
             }
             val remRows = supabase.postRestArray("medication_reminders", remBatch, user.accessToken)
             val firstSched = slotTimes.firstOrNull() ?: now
-            val firstWin = maxOf(firstSched, now) + 2 * 60 * 60 * 1000L
+            val firstWin = firstSched + 2 * 60 * 60 * 1000L
             val remId = if (remRows.length() > 0) remRows.getJSONObject(0).optLong("id") else 0L
             MedicationReminder(remId, medId, patientId, cleanName, cleanDose, cleanInstr, callLang, firstSched, firstWin)
         } else {
@@ -989,7 +1059,7 @@ class CareBridgeRepository(context: Context) {
                     message = o.optString("message"),
                     relatedEventId = if (o.isNull("related_event_id")) null else o.optLong("related_event_id"),
                     isRead = o.optBoolean("is_read", false),
-                    createdAtMillis = runCatching { Instant.parse(o.optString("created_at")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
+                    createdAtMillis = parseIsoMillis(o.optString("created_at"))
                 )
             }
         } else {

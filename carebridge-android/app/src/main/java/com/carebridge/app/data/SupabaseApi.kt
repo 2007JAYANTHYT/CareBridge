@@ -143,6 +143,7 @@ class SupabaseApi {
 
         val respJson = executeJsonObject(req)
         val token = respJson.optString("access_token", "")
+        val refreshTok = respJson.optString("refresh_token", "")
         val userObj = respJson.optJSONObject("user") ?: respJson
         val userId = userObj.optString("id")
         if (userId.isBlank()) throw IllegalStateException("Supabase signup did not return user ID")
@@ -162,7 +163,8 @@ class SupabaseApi {
             preferredRole = role,
             preferredLanguage = language,
             fallbackName = name.trim(),
-            fallbackPhone = phone.trim()
+            fallbackPhone = phone.trim(),
+            refreshToken = refreshTok
         )
     }
 
@@ -181,6 +183,7 @@ class SupabaseApi {
 
         val respJson = executeJsonObject(req)
         val token = respJson.optString("access_token")
+        val refreshTok = respJson.optString("refresh_token", "")
         if (token.isBlank()) {
             throw IllegalStateException("Invalid Supabase login credentials")
         }
@@ -195,7 +198,8 @@ class SupabaseApi {
             userId = userId,
             fallbackEmail = cleanEmail,
             userObj = userObj,
-            token = token
+            token = token,
+            refreshToken = refreshTok
         )
     }
 
@@ -246,6 +250,7 @@ class SupabaseApi {
         }
 
         val token = respJson.optString("access_token")
+        val refreshTok = respJson.optString("refresh_token", "")
         if (token.isBlank()) {
             throw IllegalStateException("Verification succeeded without access token. Please try signing in.")
         }
@@ -262,7 +267,8 @@ class SupabaseApi {
             userObj = userObj,
             token = token,
             preferredRole = role,
-            preferredLanguage = language
+            preferredLanguage = language,
+            refreshToken = refreshTok
         )
     }
 
@@ -337,7 +343,7 @@ class SupabaseApi {
         val authCode = params["code"]
         val fragmentToken = params["access_token"]
 
-        val (token, userObj) = when {
+        val (token, refreshTok, userObj) = when {
             !authCode.isNullOrBlank() -> {
                 if (codeVerifier.isNullOrBlank()) {
                     throw IllegalStateException("Missing PKCE verifier for Google Sign-In. Please retry.")
@@ -354,15 +360,16 @@ class SupabaseApi {
                     .build()
                 val resp = executeJsonObject(req)
                 val accessToken = resp.optString("access_token")
+                val refToken = resp.optString("refresh_token", "")
                 if (accessToken.isBlank()) {
                     throw IllegalStateException("Google Sign-In PKCE exchange did not return a token")
                 }
                 val user = resp.optJSONObject("user")?.takeIf { it.optString("id").isNotBlank() }
                     ?: fetchAuthUser(accessToken)
-                accessToken to user
+                Triple(accessToken, refToken, user)
             }
             !fragmentToken.isNullOrBlank() -> {
-                fragmentToken to fetchAuthUser(fragmentToken)
+                Triple(fragmentToken, params["refresh_token"].orEmpty(), fetchAuthUser(fragmentToken))
             }
             else -> throw IllegalStateException("Google Sign-In did not return an authorization code or access token.")
         }
@@ -381,7 +388,8 @@ class SupabaseApi {
             token = token,
             preferredRole = defaultRole,
             preferredLanguage = defaultLanguage,
-            roleConfirmed = confirmedRole
+            roleConfirmed = confirmedRole,
+            refreshToken = refreshTok
         )
     }
 
@@ -410,6 +418,35 @@ class SupabaseApi {
         return executeJsonObject(req)
     }
 
+    suspend fun refreshSession(current: UserProfile): UserProfile = withContext(Dispatchers.IO) {
+        if (!isConfigured || current.refreshToken.isBlank()) return@withContext current
+        val body = JSONObject().put("refresh_token", current.refreshToken)
+        val req = Request.Builder()
+            .url("${baseUrl()}/auth/v1/token?grant_type=refresh_token")
+            .addHeader("apikey", anonKey())
+            .addHeader("Content-Type", "application/json")
+            .post(body.toString().toRequestBody(jsonMedia))
+            .build()
+        val resp = executeJsonObject(req)
+        val newAccess = resp.optString("access_token").ifBlank { return@withContext current }
+        val newRefresh = resp.optString("refresh_token").ifBlank { current.refreshToken }
+        val userObj = resp.optJSONObject("user")?.takeIf { it.optString("id").isNotBlank() }
+            ?: runCatching { fetchAuthUser(newAccess) }.getOrNull()
+        if (userObj != null && userObj.optString("id").isNotBlank()) {
+            val meta = userObj.optJSONObject("user_metadata") ?: JSONObject()
+            ensureProfile(
+                userId = userObj.optString("id"),
+                fallbackEmail = current.email,
+                userObj = userObj,
+                token = newAccess,
+                refreshToken = newRefresh,
+                roleConfirmed = current.roleConfirmed || meta.optBoolean("role_confirmed", false)
+            )
+        } else {
+            current.copy(accessToken = newAccess, refreshToken = newRefresh)
+        }
+    }
+
     private suspend fun ensureProfile(
         userId: String,
         fallbackEmail: String,
@@ -419,7 +456,8 @@ class SupabaseApi {
         preferredLanguage: AppLanguage? = null,
         fallbackName: String = "",
         fallbackPhone: String = "",
-        roleConfirmed: Boolean = true
+        roleConfirmed: Boolean = true,
+        refreshToken: String = ""
     ): UserProfile {
         val meta = userObj.optJSONObject("user_metadata") ?: JSONObject()
         val resolvedEmail = userObj.optString("email", fallbackEmail).ifBlank { fallbackEmail }.lowercase()
@@ -468,6 +506,7 @@ class SupabaseApi {
             allergies = profile.optString("allergies", "None"),
             connectionCode = resolvedCode,
             accessToken = token,
+            refreshToken = refreshToken,
             roleConfirmed = roleConfirmed
         )
     }

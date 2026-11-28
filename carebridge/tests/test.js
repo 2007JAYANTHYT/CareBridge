@@ -573,7 +573,27 @@ async function testCodeConnectionAndGuardianAddTablet() {
     const savedRow = db.prepare('SELECT role, role_confirmed FROM users WHERE id = ?').get(postGoogleRoleUser.body.user.id);
     assert.strictEqual(savedRow.role, 'caregiver');
     assert.strictEqual(savedRow.role_confirmed, 1);
-    pass('Patient code connects Guardian, sets call language & schedule, and Google OAuth + Role selection work');
+
+    const tzOffset = -330;
+    const dueLocalRef = new Date(Date.now() - tzOffset * 60000);
+    const dueLocalDate = dueLocalRef.toISOString().slice(0, 10);
+    const dueLocalHHMM = dueLocalRef.toISOString().slice(11, 16);
+    const dueMedRes = await request('POST', '/api/medications', {
+      patient_id: patientId,
+      medicine_name: 'Scheduled Vitamin D',
+      dose: '1 tablet',
+      timing: dueLocalHHMM,
+      frequency: 'Once daily',
+      duration_days: 1,
+      start_date: dueLocalDate,
+      tz_offset_minutes: tzOffset,
+      call_language: 'en',
+    }, guardianToken);
+    assert.strictEqual(dueMedRes.status, 201);
+    const activeDueRes = await request('GET', `/api/calls/active/${patientId}`, null, patientToken);
+    assert.strictEqual(activeDueRes.status, 200);
+    assert.ok(activeDueRes.body.medication_calls.some((c) => c.medicine_name === 'Scheduled Vitamin D'));
+    pass('Patient code connects Guardian, local-timezone scheduled call fires on time, and Google OAuth works');
   } catch (err) {
     fail('Connection code & guardian add tablet', err.message);
   }

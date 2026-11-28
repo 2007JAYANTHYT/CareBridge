@@ -206,6 +206,8 @@ function openAddTabletModal() {
 
     try {
       showLoading();
+      const nowLocal = new Date();
+      const localDate = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
       const res = await apiCall('/api/medications', {
         method: 'POST',
         body: JSON.stringify({
@@ -216,7 +218,9 @@ function openAddTabletModal() {
           frequency,
           duration_days,
           special_instructions,
-          call_language
+          call_language,
+          start_date: localDate,
+          tz_offset_minutes: nowLocal.getTimezoneOffset()
         })
       });
       showToast((res && res.message) || 'Medicine & schedule saved!', 'success');

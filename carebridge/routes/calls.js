@@ -71,11 +71,20 @@ function resolvePatientIdForRequest(req, explicitId) {
  * GET /api/calls/active/:patientId
  * Return active ringing/initiated in-app calls for the patient (medication + emergency).
  */
-function handleGetActiveCalls(req, res) {
+async function handleGetActiveCalls(req, res) {
   try {
     const patientId = resolvePatientIdForRequest(req, req.params.patientId);
     if (!patientId) {
       return res.json({ medication_calls: [], emergency_calls: [] });
+    }
+
+    const reminderService = getReminderService();
+    if (reminderService && typeof reminderService.processDueReminders === 'function') {
+      try {
+        await reminderService.processDueReminders();
+      } catch (_) {
+        // Non-fatal background check
+      }
     }
 
     const callService = getCallService();

@@ -206,6 +206,18 @@ async function dispatchEmergencySOS() {
     if (activeEmergencyId) {
       startEmergencyStatusPolling(activeEmergencyId);
     }
+
+    const firstContact = Array.isArray(callLogs) ? callLogs.find(c => c && c.contact_phone) : null;
+    const targetDial = (firstContact && firstContact.contact_phone) ? String(firstContact.contact_phone).replace(/[^\d+]/g, '') : '112';
+    if (typeof window !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+      try {
+        window.location.href = `tel:${targetDial}`;
+      } catch (_) {}
+    }
+
+    if (!window.location.pathname.includes('emergency.html') && typeof window.showToast === 'function') {
+      showToast(`Emergency SOS active! Calling ${firstContact ? firstContact.contact_name : '112'}...`, 'error');
+    }
   } catch (err) {
     const overlay = document.getElementById('sosCountdownOverlay');
     if (overlay) overlay.remove();
@@ -345,7 +357,7 @@ function renderEmergencyTimeline(events) {
 
 function callEmergencyServices() {
   try {
-    window.open('tel:112', '_self');
+    window.location.href = 'tel:112';
   } catch (_) {}
   showToast('Initiating direct call to 112 Emergency Services...', 'error');
 }

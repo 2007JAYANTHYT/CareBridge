@@ -4,6 +4,7 @@ const callService = require('./callService');
 const notificationService = require('./notificationService');
 
 let scheduledTask = null;
+let fastPollInterval = null;
 let isProcessing = false;
 
 /**
@@ -229,7 +230,22 @@ function startReminderScheduler() {
     }
   });
 
-  console.log('[ReminderService] Medication reminder scheduler started (every minute)');
+  if (!fastPollInterval) {
+    fastPollInterval = setInterval(() => {
+      processDueReminders().catch((err) => {
+        console.error('[ReminderService] Fast check error:', err.message);
+      });
+    }, 10000);
+    if (typeof fastPollInterval.unref === 'function') {
+      fastPollInterval.unref();
+    }
+  }
+
+  setTimeout(() => {
+    processDueReminders().catch(() => {});
+  }, 1500);
+
+  console.log('[ReminderService] Medication reminder scheduler started (every 10s + cron)');
   return scheduledTask;
 }
 
@@ -237,6 +253,10 @@ function startReminderScheduler() {
  * Stop the background medication reminder cron job gracefully.
  */
 function stopReminderScheduler() {
+  if (fastPollInterval) {
+    clearInterval(fastPollInterval);
+    fastPollInterval = null;
+  }
   if (scheduledTask) {
     scheduledTask.stop();
     scheduledTask = null;
@@ -563,7 +583,7 @@ async function checkMissedReminders() {
  * Create scheduled reminders for a medication across its date range and daily timings.
  * Skips past times and prevents duplicate reminders.
  */
-function createRemindersForMedication(medication) {
+function createRemindersForMedication(medication, tzOffsetMinutes = new Date().getTimezoneOffset()) {
   if (!medication || !medication.id || !medication.patient_id) {
     throw new Error('Medication object with id and patient_id is required');
   }
@@ -578,10 +598,14 @@ function createRemindersForMedication(medication) {
     return [];
   }
 
+  const safeOffset = Number.isFinite(Number(tzOffsetMinutes))
+    ? Number(tzOffsetMinutes)
+    : new Date().getTimezoneOffset();
   const now = new Date();
+  const localNow = new Date(now.getTime() - safeOffset * 60000);
   const startDay = medication.start_date
     ? parseUtcDate(medication.start_date)
-    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    : new Date(Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate()));
 
   let endDay;
   if (medication.end_date) {
@@ -619,8 +643,8 @@ function createRemindersForMedication(medication) {
         continue;
       }
 
-      const scheduledDate = new Date(Date.UTC(year, month, date, hour, minute, 0));
-      if (scheduledDate.getTime() < now.getTime()) {
+      const scheduledDate = new Date(Date.UTC(year, month, date, hour, minute, 0) + safeOffset * 60000);
+      if (scheduledDate.getTime() + 2 * 60 * 60 * 1000 < now.getTime()) {
         continue;
       }
 
@@ -639,7 +663,7 @@ function createRemindersForMedication(medication) {
       }
 
       const windowStart = new Date(scheduledDate.getTime() - 30 * 60 * 1000);
-      const windowEnd = new Date(scheduledDate.getTime() + 30 * 60 * 1000);
+      const windowEnd = new Date(scheduledDate.getTime() + 120 * 60 * 1000);
       const reminder = scheduleReminder(
         medication.id,
         medication.patient_id,
@@ -661,4 +685,5 @@ module.exports = {
   handleReminderResponse,
   checkMissedReminders,
   createRemindersForMedication,
+  processDueReminders,
 };
