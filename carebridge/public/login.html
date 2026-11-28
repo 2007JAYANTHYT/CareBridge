@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="login_page_title">MediVox - Login &amp; Registration</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="auth-page">
+  <header class="site-header">
+    <nav class="navbar container" aria-label="Authentication Navigation">
+      <a href="/index.html" class="navbar-brand">
+        <span class="brand-icon" aria-hidden="true">🩺</span>
+        <span class="brand-name" data-i18n="brand_name">MediVox</span>
+      </a>
+
+      <div class="navbar-actions">
+        <div class="lang-selector-wrapper">
+          <label for="languageSelector" class="sr-only" data-i18n="select_language">Language</label>
+          <select id="languageSelector" class="lang-selector" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="te">తెలుగు</option>
+            <option value="hi">हिंदी</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="auth-main">
+    <div class="container auth-container">
+      <section class="auth-card card" aria-labelledby="authCardTitle">
+        <h1 id="authCardTitle" class="sr-only" data-i18n="auth_heading">MediVox Account Access</h1>
+
+        <div class="auth-tabs" role="tablist" aria-label="Authentication Tabs">
+          <button
+            type="button"
+            class="auth-tab active"
+            id="loginTabBtn"
+            role="tab"
+            aria-selected="true"
+            aria-controls="loginForm"
+            data-tab="login"
+            data-i18n="tab_login">
+            Login
+          </button>
+          <button
+            type="button"
+            class="auth-tab"
+            id="registerTabBtn"
+            role="tab"
+            aria-selected="false"
+            aria-controls="registerForm"
+            data-tab="register"
+            data-i18n="tab_register">
+            Register
+          </button>
+        </div>
+
+        <div id="authError" class="alert alert-danger hidden" role="alert" aria-live="polite"></div>
+        <div id="authSuccess" class="alert alert-success hidden" role="status" aria-live="polite"></div>
+
+        <form id="loginForm" class="auth-form" novalidate>
+          <div class="form-group">
+            <label for="loginEmail" class="form-label" data-i18n="label_email">Email Address</label>
+            <input
+              type="email"
+              id="loginEmail"
+              name="email"
+              class="form-control"
+              placeholder="name@example.com"
+              autocomplete="email"
+              required>
+          </div>
+
+          <div class="form-group">
+            <label for="loginPassword" class="form-label" data-i18n="label_password">Password</label>
+            <input
+              type="password"
+              id="loginPassword"
+              name="password"
+              class="form-control"
+              placeholder="••••••••"
+              autocomplete="current-password"
+              required>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn" data-i18n="btn_login">Login</button>
+
+          <p class="auth-switch">
+            <span data-i18n="no_account_text">Don't have an account?</span>
+            <a href="#register" id="switchToRegisterLink" class="auth-switch-link" data-i18n="link_register">Register</a>
+          </p>
+        </form>
+
+        <form id="registerForm" class="auth-form hidden" novalidate>
+          <div class="form-group">
+            <label for="registerName" class="form-label" data-i18n="label_full_name">Full Name</label>
+            <input
+              type="text"
+              id="registerName"
+              name="name"
+              class="form-control"
+              placeholder="Enter your full name"
+              autocomplete="name"
+              required>
+          </div>
+
+          <div class="form-group">
+            <label for="registerEmail" class="form-label" data-i18n="label_email">Email Address</label>
+            <input
+              type="email"
+              id="registerEmail"
+              name="email"
+              class="form-control"
+              placeholder="name@example.com"
+              autocomplete="email"
+              required>
+          </div>
+
+          <div class="form-group">
+            <label for="registerPhone" class="form-label" data-i18n="label_phone">Phone Number</label>
+            <input
+              type="tel"
+              id="registerPhone"
+              name="phone"
+              class="form-control"
+              placeholder="+91 9876543210"
+              autocomplete="tel"
+              required>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="registerPassword" class="form-label" data-i18n="label_password">Password</label>
+              <input
+                type="password"
+                id="registerPassword"
+                name="password"
+                class="form-control"
+                placeholder="Create a password"
+                autocomplete="new-password"
+                minlength="6"
+                required>
+            </div>
+
+            <div class="form-group">
+              <label for="registerConfirmPassword" class="form-label" data-i18n="label_confirm_password">Confirm Password</label>
+              <input
+                type="password"
+                id="registerConfirmPassword"
+                name="confirmPassword"
+                class="form-control"
+                placeholder="Re-enter password"
+                autocomplete="new-password"
+                minlength="6"
+                required>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="registerRole" class="form-label" data-i18n="label_role">I am a</label>
+              <select id="registerRole" name="role" class="form-control" required>
+                <option value="patient" data-i18n="role_patient">Patient</option>
+                <option value="caregiver" data-i18n="role_caregiver">Caregiver</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="registerLanguage" class="form-label" data-i18n="label_preferred_language">Preferred Language</label>
+              <select id="registerLanguage" name="preferredLanguage" class="form-control" required>
+                <option value="en">English</option>
+                <option value="te">తెలుగు (Telugu)</option>
+                <option value="hi">हिंदी (Hindi)</option>
+                <option value="kn">ಕನ್ನಡ (Kannada)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group" id="caregiverExtraFields" style="display: none;">
+            <label for="linkedPatientEmail" class="form-label">Link Patient Email (Optional)</label>
+            <input
+              type="email"
+              id="linkedPatientEmail"
+              name="patientEmail"
+              class="form-control"
+              placeholder="patient@example.com">
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="registerSubmitBtn" data-i18n="btn_create_account">Create Account</button>
+
+          <p class="auth-switch">
+            <span data-i18n="have_account_text">Already have an account?</span>
+            <a href="#login" id="switchToLoginLink" class="auth-switch-link" data-i18n="link_login">Login</a>
+          </p>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script src="/js/translations.js"></script>
+  <script src="/js/app.js"></script>
+  <script src="/js/auth.js"></script>
+</body>
+</html>

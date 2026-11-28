@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="patient_dashboard_title">MediVox - Patient Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="dashboard-page patient-dashboard">
+  <header class="site-header">
+    <nav class="navbar container" aria-label="Patient Navigation">
+      <a href="/index.html" class="navbar-brand">
+        <span class="brand-icon" aria-hidden="true">🩺</span>
+        <span class="brand-name" data-i18n="brand_name">MediVox</span>
+      </a>
+
+      <div class="navbar-links">
+        <a href="/patient.html" class="nav-link active" aria-current="page" data-i18n="nav_dashboard">Dashboard</a>
+        <a href="/recovery.html" class="nav-link" data-i18n="nav_recovery_plan">Recovery Plan</a>
+        <a href="/emergency.html" class="nav-link nav-link-emergency" data-i18n="nav_emergency">Emergency</a>
+      </div>
+
+      <div class="navbar-actions">
+        <div class="lang-selector-wrapper">
+          <label for="languageSelector" class="sr-only" data-i18n="select_language">Language</label>
+          <select id="languageSelector" class="lang-selector" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="te">తెలుగు</option>
+            <option value="hi">हिंदी</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+        </div>
+
+        <button type="button" class="icon-btn notification-bell" id="notifBellBtn" aria-label="Notifications" aria-expanded="false" aria-controls="notificationPanel">
+          <span aria-hidden="true">🔔</span>
+          <span id="notifBadge" class="badge badge-danger">0</span>
+        </button>
+
+        <div class="user-dropdown" id="userDropdown">
+          <button type="button" class="user-dropdown-toggle" id="userDropdownBtn" aria-expanded="false" aria-haspopup="true">
+            <span class="user-avatar" aria-hidden="true">👤</span>
+            <span id="navUserName" class="user-name">Patient</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+          <div class="user-dropdown-menu hidden" id="userDropdownMenu" role="menu">
+            <a href="#profile" class="dropdown-item" id="profileMenuBtn" role="menuitem" data-i18n="menu_profile">Profile</a>
+            <button type="button" class="dropdown-item" id="logoutBtn" role="menuitem" data-i18n="menu_logout">Logout</button>
+          </div>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="dashboard-main container">
+    <section class="dashboard-header">
+      <div>
+        <h1 class="dashboard-title">
+          <span data-i18n="welcome_prefix">Welcome,</span>
+          <span id="welcomeName">Patient</span>
+        </h1>
+        <p class="dashboard-subtitle" id="currentDateDisplay"></p>
+      </div>
+      <div class="dashboard-header-actions flex gap-1 flex-wrap">
+        <button type="button" class="btn btn-primary" id="testAiCallBtn" data-i18n="testAiCall">📞 Test In-App AI Call</button>
+        <a href="/recovery.html" class="btn btn-outline" data-i18n="btn_view_recovery_plan">View Recovery Plan</a>
+      </div>
+    </section>
+
+    <section class="stats-grid" aria-label="Today's Medication Summary">
+      <div class="stat-card card">
+        <div class="stat-label" data-i18n="stat_todays_meds">Today's Meds</div>
+        <div class="stat-value" id="statTodayMeds">0</div>
+      </div>
+      <div class="stat-card card stat-success">
+        <div class="stat-label" data-i18n="stat_taken">Taken</div>
+        <div class="stat-value" id="statTaken">0</div>
+      </div>
+      <div class="stat-card card stat-warning">
+        <div class="stat-label" data-i18n="stat_pending">Pending</div>
+        <div class="stat-value" id="statPending">0</div>
+      </div>
+      <div class="stat-card card stat-danger">
+        <div class="stat-label" data-i18n="stat_missed">Missed</div>
+        <div class="stat-value" id="statMissed">0</div>
+      </div>
+    </section>
+
+    <div class="dashboard-grid">
+      <!-- Left Column (Wider) -->
+      <div class="dashboard-col-main">
+        <section id="recoverySection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="recovery_plan_title">Recovery Plan</h2>
+            <a href="/recovery.html" class="btn btn-sm btn-outline" id="openFullRecoveryBtn" data-i18n="btn_full_details">Full Details</a>
+          </div>
+
+          <div class="upload-area" id="uploadArea" tabindex="0" role="button" aria-label="Upload discharge summary or prescription">
+            <input type="file" id="recoveryFileInput" class="file-input-hidden" accept=".pdf,.png,.jpg,.jpeg,.webp">
+            <div class="upload-icon" aria-hidden="true">📄</div>
+            <p class="upload-primary-text" data-i18n="upload_drag_drop">Drag &amp; drop your discharge summary or prescription here</p>
+            <p class="upload-secondary-text" data-i18n="upload_browse">or click to browse</p>
+            <p class="upload-hint" data-i18n="upload_formats">Supports PDF, JPG, PNG</p>
+          </div>
+
+          <div id="recoveryPlanDisplay" class="recovery-plan-preview hidden">
+            <div class="plan-summary-meta" id="planSummaryMeta"></div>
+            <div class="plan-actions">
+              <button type="button" class="btn btn-primary" id="verifyPlanBtn" data-i18n="btn_verify_plan">Verify Recovery Plan</button>
+              <a href="/recovery.html" class="btn btn-outline" data-i18n="btn_edit_plan">Review &amp; Edit</a>
+            </div>
+          </div>
+        </section>
+
+        <section id="todayMedsSection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="todays_meds_title">Today's Medications</h2>
+            <span class="section-meta" id="todayMedsCount"></span>
+          </div>
+
+          <div id="todayMedsList" class="medications-list">
+            <p class="empty-state" data-i18n="no_meds_today">No medications scheduled for today yet. Upload and verify a recovery plan to generate your schedule.</p>
+          </div>
+
+          <template id="medCardTemplate">
+            <article class="med-card">
+              <div class="med-card-info">
+                <div class="med-card-header">
+                  <h3 class="med-name"></h3>
+                  <span class="badge status-badge"></span>
+                </div>
+                <p class="med-meta">
+                  <span class="med-dose"></span> • <span class="med-time"></span>
+                </p>
+              </div>
+              <div class="med-card-actions">
+                <button type="button" class="btn btn-success btn-sm confirm-taken-btn" data-i18n="btn_confirm_taken">Confirm Taken</button>
+                <button type="button" class="btn btn-outline btn-sm remind-later-btn" data-i18n="btn_remind_later">Remind Later</button>
+              </div>
+            </article>
+          </template>
+        </section>
+
+        <section id="medHistorySection" class="card section-card collapsible-section">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="med_history_title">Medication History</h2>
+            <button type="button" class="btn btn-sm btn-outline" id="toggleHistoryBtn" aria-expanded="true" aria-controls="medHistoryContent" data-i18n="btn_toggle">
+              Toggle
+            </button>
+          </div>
+
+          <div id="medHistoryContent" class="collapsible-content">
+            <div class="table-responsive">
+              <table class="data-table" id="medHistoryTable">
+                <thead>
+                  <tr>
+                    <th data-i18n="col_date">Date</th>
+                    <th data-i18n="col_medicine">Medicine</th>
+                    <th data-i18n="col_dose">Dose</th>
+                    <th data-i18n="col_time">Time</th>
+                    <th data-i18n="col_status">Status</th>
+                    <th data-i18n="col_response">Response</th>
+                  </tr>
+                </thead>
+                <tbody id="medHistoryBody">
+                  <tr>
+                    <td colspan="6" class="empty-cell" data-i18n="no_history">No medication history available yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column (Narrower) -->
+      <aside class="dashboard-col-side">
+        <section id="upcomingReminders" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="upcoming_reminders_title">Upcoming Reminders</h2>
+          </div>
+          <ul id="upcomingRemindersList" class="reminders-list">
+            <li class="empty-state" data-i18n="no_upcoming_reminders">No upcoming reminders right now.</li>
+          </ul>
+        </section>
+
+        <section id="followUpSection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="followup_title">Follow-up Appointments</h2>
+          </div>
+          <div id="followUpDetails" class="followup-details">
+            <div class="followup-row">
+              <span class="followup-label" data-i18n="label_date">Date:</span>
+              <span class="followup-value" id="followUpDate">--</span>
+            </div>
+            <div class="followup-row">
+              <span class="followup-label" data-i18n="label_doctor">Doctor:</span>
+              <span class="followup-value" id="followUpDoctor">--</span>
+            </div>
+            <div class="followup-row">
+              <span class="followup-label" data-i18n="label_hospital">Hospital:</span>
+              <span class="followup-value" id="followUpHospital">--</span>
+            </div>
+            <div class="followup-row">
+              <span class="followup-label" data-i18n="label_blood_group">Blood Group</span>
+              <span class="followup-value" id="patientBloodGroup">--</span>
+            </div>
+            <div class="followup-row">
+              <span class="followup-label" data-i18n="label_allergies">Allergies</span>
+              <span class="followup-value" id="patientAllergies">--</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="callHistorySection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="callHistoryTitle">In-App Call Logs</h2>
+          </div>
+          <div id="callHistoryList" class="call-history-list">
+            <p class="empty-state" data-i18n="noData">No data available</p>
+          </div>
+        </section>
+
+        <section id="caregiverConsentSection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="caregiverConsentTitle">Connected Caregivers &amp; Consent</h2>
+          </div>
+          <form id="grantCaregiverConsentForm" class="mb-2">
+            <div class="form-group mb-1">
+              <label for="caregiverEmailInput" class="form-label" data-i18n="linkCaregiverLabel">Authorize Caregiver Email</label>
+              <div class="flex gap-1">
+                <input type="email" id="caregiverEmailInput" class="form-control" placeholder="caregiver@example.com" required>
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="grantConsent">Grant Consent</button>
+              </div>
+            </div>
+          </form>
+          <div id="caregiverConsentList" class="consent-list">
+            <p class="empty-state" data-i18n="noData">No caregivers linked yet.</p>
+          </div>
+        </section>
+
+        <section id="emergencyContactsSection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="emergency_contacts_title">Emergency Contacts</h2>
+            <button type="button" class="btn btn-sm btn-primary" id="showAddContactBtn" data-i18n="btn_add_contact">+ Add Contact</button>
+          </div>
+
+          <div id="emergencyContactsList" class="contacts-list">
+            <p class="empty-state" data-i18n="no_contacts">No emergency contacts added yet.</p>
+          </div>
+
+          <form id="addContactForm" class="contact-form hidden" novalidate>
+            <input type="hidden" id="contactEditId" value="">
+            <div class="form-group">
+              <label for="contactName" class="form-label" data-i18n="label_contact_name">Name</label>
+              <input type="text" id="contactName" name="name" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label for="contactPhone" class="form-label" data-i18n="label_contact_phone">Phone</label>
+              <input type="tel" id="contactPhone" name="phone" class="form-control" required>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="contactRelationship" class="form-label" data-i18n="label_relationship">Relationship</label>
+                <input type="text" id="contactRelationship" name="relationship" class="form-control" placeholder="e.g., Spouse, Son" required>
+              </div>
+              <div class="form-group">
+                <label for="contactPriority" class="form-label" data-i18n="label_priority">Priority</label>
+                <input type="number" id="contactPriority" name="priority" class="form-control" min="1" max="10" value="1" required>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-sm" id="saveContactBtn" data-i18n="btn_save">Save</button>
+              <button type="button" class="btn btn-outline btn-sm" id="cancelContactBtn" data-i18n="btn_cancel">Cancel</button>
+            </div>
+          </form>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Notification Panel -->
+  <aside id="notificationPanel" class="notification-panel hidden" aria-label="Notifications">
+    <div class="notification-panel-header">
+      <h2 class="notification-panel-title" data-i18n="notifications_title">Notifications</h2>
+      <button type="button" class="icon-btn" id="closeNotifPanelBtn" aria-label="Close Notifications">&times;</button>
+    </div>
+    <ul id="notificationList" class="notification-list">
+      <li class="empty-state" data-i18n="no_notifications">You're all caught up!</li>
+    </ul>
+  </aside>
+
+  <!-- Fixed Bottom SOS Button -->
+  <div class="sos-floating-bar">
+    <button type="button" class="sos-button btn-danger" id="sosButton" data-i18n="btn_emergency_sos">
+      🆘 Emergency SOS
+    </button>
+  </div>
+
+  <!-- Modal Container -->
+  <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-dialog card">
+      <div class="modal-header">
+        <h2 id="modalTitle" class="modal-title"></h2>
+        <button type="button" class="icon-btn" id="modalCloseBtn" aria-label="Close Modal">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-text" id="loadingText" data-i18n="loading_text">Loading...</p>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/js/translations.js"></script>
+  <script src="/js/app.js"></script>
+  <script src="/js/inAppCall.js"></script>
+  <script src="/js/patient.js"></script>
+  <script src="/js/medication.js"></script>
+  <script src="/js/emergency.js"></script>
+  <script src="/js/recovery.js"></script>
+</body>
+</html>

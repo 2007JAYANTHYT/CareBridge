@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="site_title">MediVox - Your Multilingual Recovery Companion</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="landing-page">
+  <header class="site-header">
+    <nav class="navbar container" aria-label="Main Navigation">
+      <a href="/index.html" class="navbar-brand">
+        <span class="brand-icon" aria-hidden="true">🩺</span>
+        <span class="brand-name" data-i18n="brand_name">MediVox</span>
+      </a>
+
+      <div class="navbar-actions">
+        <a href="#features" class="nav-link" data-i18n="nav_features">Features</a>
+        <a href="#how-it-works" class="nav-link" data-i18n="nav_how_it_works">How It Works</a>
+
+        <div class="lang-selector-wrapper">
+          <label for="languageSelector" class="sr-only" data-i18n="select_language">Language</label>
+          <select id="languageSelector" class="lang-selector" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="te">తెలుగు</option>
+            <option value="hi">हिंदी</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+        </div>
+
+        <a href="/login.html" class="btn btn-outline" id="navLoginBtn" data-i18n="nav_login">Login</a>
+        <a href="/login.html?tab=register" class="btn btn-primary" id="navGetStartedBtn" data-i18n="nav_get_started">Get Started</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero-section">
+      <div class="container hero-content">
+        <div class="hero-badge" data-i18n="hero_badge">Post-Discharge Care &amp; Recovery</div>
+        <h1 class="hero-title" data-i18n="brand_name">MediVox</h1>
+        <h2 class="hero-subtitle" data-i18n="hero_subtitle">Your Multilingual Recovery Companion</h2>
+        <p class="hero-description" data-i18n="hero_description">
+          Bridge the gap between hospital discharge and home recovery. Upload your discharge summary for verified recovery plans, receive automated AI medication reminder calls in your preferred language, trigger one-tap emergency SOS, and keep your caregivers informed in real time.
+        </p>
+        <div class="hero-cta">
+          <a href="/login.html" class="btn btn-primary btn-lg" id="heroGetStartedBtn" data-i18n="cta_get_started">Get Started</a>
+          <a href="#features" class="btn btn-outline btn-lg" id="heroLearnMoreBtn" data-i18n="cta_learn_more">Learn More</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="features-section">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" data-i18n="features_title">Everything You Need for Safe Recovery</h2>
+          <p class="section-subtitle" data-i18n="features_subtitle">Designed for patients and families across languages and literacy levels.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card card">
+            <div class="feature-icon" aria-hidden="true">📋</div>
+            <h3 class="feature-title" data-i18n="feature_1_title">Verified Recovery Plans</h3>
+            <p class="feature-description" data-i18n="feature_1_desc">
+              Upload your discharge summary or prescription and let AI extract medicines, dosages, schedules, and warning signs—reviewed and verified by you before creating your daily care plan.
+            </p>
+          </article>
+
+          <article class="feature-card card">
+            <div class="feature-icon" aria-hidden="true">💊</div>
+            <h3 class="feature-title" data-i18n="feature_2_title">AI Medication Reminders</h3>
+            <p class="feature-description" data-i18n="feature_2_desc">
+              Receive automated voice calls and timely reminders in English, Telugu, Hindi, or Kannada to ensure you never miss a critical dose.
+            </p>
+          </article>
+
+          <article class="feature-card card">
+            <div class="feature-icon" aria-hidden="true">🆘</div>
+            <h3 class="feature-title" data-i18n="feature_3_title">Emergency SOS</h3>
+            <p class="feature-description" data-i18n="feature_3_desc">
+              One-tap emergency alert shares your live location, notifies priority emergency contacts sequentially, and provides instant access to national emergency services.
+            </p>
+          </article>
+
+          <article class="feature-card card">
+            <div class="feature-icon" aria-hidden="true">👥</div>
+            <h3 class="feature-title" data-i18n="feature_4_title">Caregiver Dashboard</h3>
+            <p class="feature-description" data-i18n="feature_4_desc">
+              Keep family members and caregivers connected with consent-based medication adherence tracking, missed dose alerts, and emergency event updates.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="how-it-works-section">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" data-i18n="how_title">How It Works</h2>
+          <p class="section-subtitle" data-i18n="how_subtitle">Start your guided recovery in three simple steps.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card card">
+            <div class="step-number">1</div>
+            <h3 class="step-title" data-i18n="step_1_title">Upload</h3>
+            <p class="step-description" data-i18n="step_1_desc">
+              Snap a photo or upload your hospital discharge summary or prescription PDF directly from your dashboard.
+            </p>
+          </div>
+
+          <div class="step-card card">
+            <div class="step-number">2</div>
+            <h3 class="step-title" data-i18n="step_2_title">Verify</h3>
+            <p class="step-description" data-i18n="step_2_desc">
+              Review the AI-extracted medications, dosages, and follow-up dates, edit if needed, and confirm your doctor's instructions.
+            </p>
+          </div>
+
+          <div class="step-card card">
+            <div class="step-number">3</div>
+            <h3 class="step-title" data-i18n="step_3_title">Stay Connected</h3>
+            <p class="step-description" data-i18n="step_3_desc">
+              Get multilingual medication calls, confirm doses with one tap, keep caregivers updated, and trigger SOS anytime if needed.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats-section" aria-label="Platform Highlights">
+      <div class="container">
+        <div class="stats-grid">
+          <div class="stat-item card">
+            <span class="stat-value" data-i18n="stat_languages_value">4 Languages</span>
+            <span class="stat-label" data-i18n="stat_languages_label">English, తెలుగు, हिंदी, ಕನ್ನಡ</span>
+          </div>
+          <div class="stat-item card">
+            <span class="stat-value" data-i18n="stat_reminders_value">24/7 Reminders</span>
+            <span class="stat-label" data-i18n="stat_reminders_label">Automated Voice &amp; App Alerts</span>
+          </div>
+          <div class="stat-item card">
+            <span class="stat-value" data-i18n="stat_sos_value">Instant SOS</span>
+            <span class="stat-label" data-i18n="stat_sos_label">One-Tap Location &amp; Contact Escalation</span>
+          </div>
+          <div class="stat-item card">
+            <span class="stat-value" data-i18n="stat_family_value">Family Connected</span>
+            <span class="stat-label" data-i18n="stat_family_label">Real-Time Caregiver Visibility</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-content">
+      <p class="footer-copyright" data-i18n="footer_copyright">&copy; 2024 MediVox. All rights reserved.</p>
+      <p class="footer-tagline" data-i18n="footer_tagline">Empowering safe, multilingual post-discharge recovery for patients and families.</p>
+    </div>
+  </footer>
+
+  <script src="/js/translations.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

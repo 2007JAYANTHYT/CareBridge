@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="caregiver_dashboard_title">MediVox - Caregiver Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="dashboard-page caregiver-dashboard">
+  <header class="site-header">
+    <nav class="navbar container" aria-label="Caregiver Navigation">
+      <a href="/index.html" class="navbar-brand">
+        <span class="brand-icon" aria-hidden="true">🩺</span>
+        <span class="brand-name" data-i18n="brand_name">MediVox</span>
+      </a>
+
+      <div class="navbar-links">
+        <a href="/caregiver.html" class="nav-link active" aria-current="page" data-i18n="nav_dashboard">Dashboard</a>
+      </div>
+
+      <div class="navbar-actions">
+        <div class="lang-selector-wrapper">
+          <label for="languageSelector" class="sr-only" data-i18n="select_language">Language</label>
+          <select id="languageSelector" class="lang-selector" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="te">తెలుగు</option>
+            <option value="hi">हिंदी</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+        </div>
+
+        <button type="button" class="icon-btn notification-bell" id="notifBellBtn" aria-label="Notifications" aria-expanded="false" aria-controls="notificationPanel">
+          <span aria-hidden="true">🔔</span>
+          <span id="notifBadge" class="badge badge-danger">0</span>
+        </button>
+
+        <div class="user-dropdown" id="userDropdown">
+          <button type="button" class="user-dropdown-toggle" id="userDropdownBtn" aria-expanded="false" aria-haspopup="true">
+            <span class="user-avatar" aria-hidden="true">👤</span>
+            <span id="navUserName" class="user-name">Caregiver</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+          <div class="user-dropdown-menu hidden" id="userDropdownMenu" role="menu">
+            <a href="#profile" class="dropdown-item" id="profileMenuBtn" role="menuitem" data-i18n="menu_profile">Profile</a>
+            <button type="button" class="dropdown-item" id="logoutBtn" role="menuitem" data-i18n="menu_logout">Logout</button>
+          </div>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="dashboard-main container">
+    <section class="dashboard-header">
+      <div>
+        <h1 class="dashboard-title" data-i18n="caregiver_dashboard_heading">Caregiver Dashboard</h1>
+        <p class="dashboard-subtitle">
+          <span data-i18n="caregiver_welcome">Signed in as:</span>
+          <strong id="caregiverName">Caregiver</strong>
+        </p>
+      </div>
+
+      <div class="patient-selector-group">
+        <label for="patientSelect" class="form-label" data-i18n="select_patient_label">Select Patient</label>
+        <div class="flex gap-1">
+          <select id="patientSelect" class="form-control">
+            <option value="" data-i18n="select_patient_placeholder">Choose a patient...</option>
+          </select>
+          <button type="button" class="btn btn-primary btn-sm" id="linkPatientBtn" data-i18n="linkPatientBtn">+ Link Patient</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Consent Banner (shown when patient consent is missing) -->
+    <section id="consentSection" class="alert alert-warning consent-banner hidden" role="status">
+      <div class="consent-content">
+        <h2 class="consent-title" data-i18n="consent_required_title">Patient Consent Required</h2>
+        <p class="consent-message" data-i18n="consent_required_desc">
+          You do not currently have active consent to view this patient's full recovery details. Please ask the patient to grant caregiver access from their MediVox dashboard or accept your link request.
+        </p>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" id="requestConsentBtn" data-i18n="btn_request_consent">Request Consent</button>
+    </section>
+
+    <!-- Patient Overview Card -->
+    <section id="patientOverview" class="card patient-overview-card">
+      <div class="patient-overview-grid">
+        <div class="overview-item">
+          <span class="overview-label" data-i18n="label_patient_name">Patient Name</span>
+          <strong class="overview-value" id="overviewPatientName">--</strong>
+        </div>
+        <div class="overview-item">
+          <span class="overview-label" data-i18n="label_blood_group">Blood Group</span>
+          <strong class="overview-value" id="overviewBloodGroup">--</strong>
+        </div>
+        <div class="overview-item">
+          <span class="overview-label" data-i18n="label_allergies">Allergies</span>
+          <strong class="overview-value" id="overviewAllergies">--</strong>
+        </div>
+        <div class="overview-item">
+          <span class="overview-label" data-i18n="label_consent_status">Consent Status</span>
+          <span class="badge" id="overviewConsentBadge">Pending</span>
+        </div>
+        <div class="overview-item">
+          <span class="overview-label" data-i18n="label_recovery_status">Recovery Status</span>
+          <span class="badge badge-info" id="overviewRecoveryStatus">Active</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="dashboard-grid">
+      <!-- Left Column -->
+      <div class="dashboard-col-main">
+        <section id="caregiverMedSchedule" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="caregiver_med_schedule_title">Today's Medication Schedule</h2>
+          </div>
+          <div id="caregiverMedList" class="medications-list">
+            <p class="empty-state" data-i18n="no_patient_meds">Select a patient to view today's medication schedule.</p>
+          </div>
+        </section>
+
+        <section id="adherenceSection" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="adherence_title">Medication Adherence</h2>
+            <div class="adherence-score-badge">
+              <span data-i18n="overall_adherence">Overall Score:</span>
+              <strong id="overallAdherenceScore">0%</strong>
+            </div>
+          </div>
+
+          <div class="adherence-bars">
+            <div class="adherence-metric">
+              <div class="metric-header">
+                <span data-i18n="adherence_taken">Taken</span>
+                <span id="adherenceTakenPct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-bar progress-success" id="adherenceTakenBar" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <div class="adherence-metric">
+              <div class="metric-header">
+                <span data-i18n="adherence_missed">Missed</span>
+                <span id="adherenceMissedPct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-bar progress-danger" id="adherenceMissedBar" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <div class="adherence-metric">
+              <div class="metric-header">
+                <span data-i18n="adherence_snoozed">Snoozed</span>
+                <span id="adherenceSnoozedPct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-bar progress-warning" id="adherenceSnoozedBar" style="width: 0%;"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column -->
+      <aside class="dashboard-col-side">
+        <section id="alertCenter" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="alert_center_title">Alert Center</h2>
+          </div>
+
+          <div class="alert-subsection">
+            <h3 class="subsection-title" data-i18n="emergency_alerts_title">Emergency Alerts</h3>
+            <div id="emergencyAlertsList" class="alerts-stack">
+              <div class="alert alert-danger hidden" id="emergencyAlertTemplate">
+                <div class="alert-header">
+                  <strong class="alert-patient-name">Patient Name</strong>
+                  <span class="alert-time"></span>
+                </div>
+                <p class="alert-location"></p>
+                <div class="alert-call-statuses"></div>
+                <div class="alert-actions">
+                  <button type="button" class="btn btn-sm btn-outline acknowledge-alert-btn" data-i18n="btn_acknowledge">Acknowledge</button>
+                  <button type="button" class="btn btn-sm btn-success resolve-alert-btn" data-i18n="btn_resolve">Resolve</button>
+                </div>
+              </div>
+              <p class="empty-state" id="noEmergencyAlerts" data-i18n="no_emergency_alerts">No active emergency alerts.</p>
+            </div>
+          </div>
+
+          <div class="alert-subsection">
+            <h3 class="subsection-title" data-i18n="medication_alerts_title">Medication Alerts</h3>
+            <div id="medicationAlertsList" class="alerts-stack">
+              <div class="alert alert-warning hidden" id="medicationAlertTemplate">
+                <div class="alert-header">
+                  <strong class="alert-title">Missed Medication</strong>
+                  <span class="alert-time"></span>
+                </div>
+                <p class="alert-detail"></p>
+              </div>
+              <p class="empty-state" id="noMedicationAlerts" data-i18n="no_medication_alerts">No missed medication alerts.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="emergencyEvents" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="emergency_events_title">Emergency Events</h2>
+          </div>
+          <div id="emergencyEventsTimeline" class="timeline-list">
+            <p class="empty-state" data-i18n="no_emergency_events">No emergency events recorded.</p>
+          </div>
+        </section>
+
+        <section id="pendingActions" class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="pending_actions_title">Pending Actions</h2>
+          </div>
+          <ul id="pendingActionsList" class="actions-list">
+            <li class="empty-state" data-i18n="no_pending_actions">No pending actions requiring attention.</li>
+          </ul>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Notification Panel -->
+  <aside id="notificationPanel" class="notification-panel hidden" aria-label="Notifications">
+    <div class="notification-panel-header">
+      <h2 class="notification-panel-title" data-i18n="notifications_title">Notifications</h2>
+      <button type="button" class="icon-btn" id="closeNotifPanelBtn" aria-label="Close Notifications">&times;</button>
+    </div>
+    <ul id="notificationList" class="notification-list">
+      <li class="empty-state" data-i18n="no_notifications">You're all caught up!</li>
+    </ul>
+  </aside>
+
+  <!-- Modal Container -->
+  <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-dialog card">
+      <div class="modal-header">
+        <h2 id="modalTitle" class="modal-title"></h2>
+        <button type="button" class="icon-btn" id="modalCloseBtn" aria-label="Close Modal">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-text" id="loadingText" data-i18n="loading_text">Loading...</p>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/js/translations.js"></script>
+  <script src="/js/app.js"></script>
+  <script src="/js/caregiver.js"></script>
+</body>
+</html>

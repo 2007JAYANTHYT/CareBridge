@@ -1,0 +1,24 @@
+# Node / Web App
+node_modules/
+.env
+carebridge/database/*.db
+carebridge/database/*.db-wal
+carebridge/database/*.db-shm
+carebridge/uploads/
+*.log
+
+# Android Studio / Gradle
+*.apk
+*.aab
+*.ap_
+*.dex
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+captures/
+.cxx/
+.vscode/

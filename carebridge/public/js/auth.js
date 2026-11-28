@@ -1,0 +1,341 @@
+document.addEventListener('DOMContentLoaded', () => {
+  initAuthPage();
+});
+
+function initAuthPage() {
+  const token = localStorage.getItem('token');
+  const existingUser = typeof getUserData === 'function' ? getUserData() : null;
+  if (token && existingUser && window.location.pathname.includes('login')) {
+    redirectByRole(existingUser.role);
+    return;
+  }
+
+  setupAuthTabs();
+  setupAuthForms();
+  setupRoleFieldsToggle();
+
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get('tab') === 'register' || window.location.hash === '#register') {
+    switchAuthTab('register');
+  }
+}
+
+function setupAuthTabs() {
+  const loginTab = document.getElementById('loginTabBtn') || document.getElementById('loginTab') || document.querySelector('[data-tab="login"]');
+  const registerTab = document.getElementById('registerTabBtn') || document.getElementById('registerTab') || document.querySelector('[data-tab="register"]');
+  const switchToRegister = document.getElementById('switchToRegisterLink') || document.getElementById('switchToRegister');
+  const switchToLogin = document.getElementById('switchToLoginLink') || document.getElementById('switchToLogin');
+
+  if (loginTab) {
+    loginTab.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchAuthTab('login');
+    });
+  }
+
+  if (registerTab) {
+    registerTab.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchAuthTab('register');
+    });
+  }
+
+  if (switchToRegister) {
+    switchToRegister.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchAuthTab('register');
+    });
+  }
+
+  if (switchToLogin) {
+    switchToLogin.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchAuthTab('login');
+    });
+  }
+}
+
+function switchAuthTab(tab) {
+  const loginTab = document.getElementById('loginTabBtn') || document.getElementById('loginTab') || document.querySelector('[data-tab="login"]');
+  const registerTab = document.getElementById('registerTabBtn') || document.getElementById('registerTab') || document.querySelector('[data-tab="register"]');
+  const loginForm = document.getElementById('loginForm');
+  const registerForm = document.getElementById('registerForm');
+
+  clearFormError();
+
+  if (tab === 'register') {
+    if (loginTab) {
+      loginTab.classList.remove('active');
+      loginTab.setAttribute('aria-selected', 'false');
+    }
+    if (registerTab) {
+      registerTab.classList.add('active');
+      registerTab.setAttribute('aria-selected', 'true');
+    }
+    if (loginForm) {
+      loginForm.classList.add('hidden');
+      loginForm.style.display = 'none';
+    }
+    if (registerForm) {
+      registerForm.classList.remove('hidden');
+      registerForm.style.display = 'block';
+    }
+  } else {
+    if (registerTab) {
+      registerTab.classList.remove('active');
+      registerTab.setAttribute('aria-selected', 'false');
+    }
+    if (loginTab) {
+      loginTab.classList.add('active');
+      loginTab.setAttribute('aria-selected', 'true');
+    }
+    if (registerForm) {
+      registerForm.classList.add('hidden');
+      registerForm.style.display = 'none';
+    }
+    if (loginForm) {
+      loginForm.classList.remove('hidden');
+      loginForm.style.display = 'block';
+    }
+  }
+}
+
+function setupAuthForms() {
+  const loginForm = document.getElementById('loginForm');
+  const registerForm = document.getElementById('registerForm');
+
+  if (loginForm) {
+    loginForm.addEventListener('submit', handleLogin);
+  }
+
+  if (registerForm) {
+    registerForm.addEventListener('submit', handleRegister);
+  }
+}
+
+function setupRoleFieldsToggle() {
+  const roleSelect = document.getElementById('registerRole') || document.getElementById('role');
+  const patientFields = document.getElementById('patientExtraFields');
+  const caregiverFields = document.getElementById('caregiverExtraFields');
+
+  if (!roleSelect) return;
+
+  const updateVisibility = () => {
+    const role = roleSelect.value;
+    if (patientFields) {
+      patientFields.style.display = role === 'patient' ? 'block' : 'none';
+    }
+    if (caregiverFields) {
+      caregiverFields.style.display = role === 'caregiver' ? 'block' : 'none';
+    }
+  };
+
+  roleSelect.addEventListener('change', updateVisibility);
+  updateVisibility();
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  clearFormError('login');
+
+  const emailEl = document.getElementById('loginEmail') || document.querySelector('#loginForm [name="email"]');
+  const passwordEl = document.getElementById('loginPassword') || document.querySelector('#loginForm [name="password"]');
+
+  const email = emailEl ? emailEl.value.trim() : '';
+  const password = passwordEl ? passwordEl.value : '';
+
+  if (!email || !password) {
+    showFormError(t('requiredFieldsMissing'), 'login');
+    return;
+  }
+
+  if (!isValidEmail(email)) {
+    showFormError(t('invalidEmail'), 'login');
+    return;
+  }
+
+  const submitBtn = document.querySelector('#loginForm button[type="submit"]');
+  setButtonLoading(submitBtn, true);
+
+  try {
+    const data = await apiCall('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password })
+    });
+
+    if (!data || !data.token) {
+      throw new Error(t('error'));
+    }
+
+    const user = data.user || data;
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('userData', JSON.stringify(user));
+    const userLang = user.preferred_language || user.preferredLanguage;
+    if (userLang) {
+      setLanguage(userLang);
+    }
+
+    showToast(t('loginSuccess'), 'success');
+    setTimeout(() => redirectByRole(user.role), 350);
+  } catch (err) {
+    showFormError(err.message || t('error'), 'login');
+    showToast(err.message || t('error'), 'error');
+  } finally {
+    setButtonLoading(submitBtn, false);
+  }
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  clearFormError('register');
+
+  const nameEl = document.getElementById('registerName') || document.querySelector('#registerForm [name="name"]');
+  const emailEl = document.getElementById('registerEmail') || document.querySelector('#registerForm [name="email"]');
+  const phoneEl = document.getElementById('registerPhone') || document.querySelector('#registerForm [name="phone"]');
+  const passwordEl = document.getElementById('registerPassword') || document.querySelector('#registerForm [name="password"]');
+  const confirmEl = document.getElementById('registerConfirmPassword') || document.querySelector('#registerForm [name="confirmPassword"]');
+  const roleEl = document.getElementById('registerRole') || document.querySelector('#registerForm [name="role"]');
+  const langEl = document.getElementById('registerLanguage') || document.querySelector('#registerForm [name="preferredLanguage"]');
+  const patientEmailEl = document.getElementById('linkedPatientEmail') || document.querySelector('#registerForm [name="patientEmail"]');
+
+  const name = nameEl ? nameEl.value.trim() : '';
+  const email = emailEl ? emailEl.value.trim() : '';
+  const phone = phoneEl ? phoneEl.value.trim() : '';
+  const password = passwordEl ? passwordEl.value : '';
+  const confirmPassword = confirmEl ? confirmEl.value : password;
+  const role = roleEl ? roleEl.value : 'patient';
+  const preferred_language = langEl ? langEl.value : getCurrentLanguage();
+
+  if (!name || !email || !phone || !password || !role) {
+    showFormError(t('requiredFieldsMissing'), 'register');
+    return;
+  }
+
+  if (!isValidEmail(email)) {
+    showFormError(t('invalidEmail'), 'register');
+    return;
+  }
+
+  if (confirmEl && password !== confirmPassword) {
+    showFormError(t('passwordsDoNotMatch'), 'register');
+    return;
+  }
+
+  if (password.length < 6) {
+    showFormError('Password must be at least 6 characters long.', 'register');
+    return;
+  }
+
+  const payload = {
+    name,
+    email,
+    phone,
+    password,
+    role,
+    preferred_language
+  };
+
+  if (patientEmailEl && patientEmailEl.value.trim()) {
+    payload.patientEmail = patientEmailEl.value.trim();
+  }
+
+  const submitBtn = document.querySelector('#registerForm button[type="submit"]');
+  setButtonLoading(submitBtn, true);
+
+  try {
+    const data = await apiCall('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+
+    if (!data || !data.token) {
+      throw new Error(t('error'));
+    }
+
+    const user = data.user || data;
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('userData', JSON.stringify(user));
+    if (preferred_language) {
+      setLanguage(preferred_language);
+    }
+
+    showToast(t('registerSuccess'), 'success');
+    setTimeout(() => redirectByRole(user.role || role), 350);
+  } catch (err) {
+    showFormError(err.message || t('error'), 'register');
+    showToast(err.message || t('error'), 'error');
+  } finally {
+    setButtonLoading(submitBtn, false);
+  }
+}
+
+function redirectByRole(role) {
+  if (role === 'caregiver') {
+    window.location.href = '/caregiver.html';
+  } else {
+    window.location.href = '/patient.html';
+  }
+}
+
+function showFormError(message, formType) {
+  const errorBox =
+    document.getElementById('authError') ||
+    document.getElementById(`${formType}Error`) ||
+    createInlineErrorBox(formType);
+
+  if (errorBox) {
+    errorBox.textContent = message;
+    errorBox.classList.remove('hidden');
+    errorBox.style.display = 'block';
+    errorBox.classList.add('active');
+  }
+}
+
+function clearFormError(formType) {
+  const targets = formType
+    ? [document.getElementById(`${formType}Error`), document.getElementById('authError')]
+    : [document.getElementById('loginError'), document.getElementById('registerError'), document.getElementById('authError')];
+
+  targets.forEach(el => {
+    if (el) {
+      el.textContent = '';
+      el.classList.add('hidden');
+      el.style.display = 'none';
+      el.classList.remove('active');
+    }
+  });
+}
+
+function createInlineErrorBox(formType) {
+  const form = document.getElementById(`${formType}Form`);
+  if (!form) return null;
+  const box = document.createElement('div');
+  box.id = `${formType}Error`;
+  box.className = 'form-error alert alert-danger';
+  box.style.display = 'none';
+  form.prepend(box);
+  return box;
+}
+
+function setButtonLoading(btn, isLoading) {
+  if (!btn) return;
+  if (isLoading) {
+    btn.dataset.originalText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = t('loading');
+  } else {
+    btn.disabled = false;
+    if (btn.dataset.originalText) {
+      btn.textContent = btn.dataset.originalText;
+    }
+  }
+}
+
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+window.handleLogin = handleLogin;
+window.handleRegister = handleRegister;
+window.switchAuthTab = switchAuthTab;
+window.redirectByRole = redirectByRole;

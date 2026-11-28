@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="emergency_page_title">MediVox - Emergency SOS</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="emergency-page">
+  <header class="site-header">
+    <nav class="navbar container" aria-label="Emergency Navigation">
+      <a href="/index.html" class="navbar-brand">
+        <span class="brand-icon" aria-hidden="true">🩺</span>
+        <span class="brand-name" data-i18n="brand_name">MediVox</span>
+      </a>
+
+      <div class="navbar-actions">
+        <a href="/patient.html" class="btn btn-outline btn-sm" id="backToDashboardLink" data-i18n="btn_back_dashboard">&larr; Back to Dashboard</a>
+        <div class="lang-selector-wrapper">
+          <label for="languageSelector" class="sr-only" data-i18n="select_language">Language</label>
+          <select id="languageSelector" class="lang-selector" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="te">తెలుగు</option>
+            <option value="hi">हिंदी</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container page-main emergency-main">
+    <!-- Large SOS Section -->
+    <section class="sos-hero card section-card" aria-labelledby="sosHeading">
+      <h1 id="sosHeading" class="page-title" data-i18n="emergency_heading">Emergency Assistance</h1>
+      <p class="sos-subtitle" data-i18n="emergency_subtitle">Press the SOS button below to alert your emergency contacts and share your location immediately.</p>
+
+      <div class="sos-trigger-wrapper">
+        <button type="button" id="bigSosButton" class="sos-button sos-button-large btn-danger" data-i18n="btn_big_sos">
+          🆘 EMERGENCY SOS
+        </button>
+      </div>
+
+      <div id="sosCountdown" class="sos-countdown hidden" role="alertdialog" aria-live="assertive">
+        <p class="countdown-text" id="countdownText" data-i18n="sos_activating">Activating in 3...</p>
+        <button type="button" id="cancelSosBtn" class="btn btn-outline" data-i18n="btn_cancel_sos">Cancel</button>
+      </div>
+
+      <div id="sosActive" class="sos-active-banner alert alert-danger hidden" role="status" aria-live="polite">
+        <h2 class="sos-active-title" data-i18n="sos_activated_title">Emergency Activated ✓</h2>
+        <p id="sosStatusUpdates" class="sos-status-updates" data-i18n="sos_status_notifying">Notifying your emergency contacts and sharing location...</p>
+      </div>
+    </section>
+
+    <div class="emergency-grid">
+      <!-- Location Section -->
+      <section id="locationInfo" class="card section-card">
+        <h2 class="section-card-title" data-i18n="location_title">Location Status</h2>
+        <p id="locationStatusText" class="location-status-text" data-i18n="location_sharing">Location: Sharing...</p>
+        <p id="locationCoordsText" class="location-coords hidden"></p>
+      </section>
+
+      <!-- Emergency Services Section -->
+      <section id="emergencyServicesSection" class="card section-card">
+        <h2 class="section-card-title" data-i18n="emergency_services_title">Emergency Services</h2>
+        <a href="tel:112" id="call112Btn" class="btn btn-danger btn-lg btn-block" data-i18n="btn_call_112">
+          📞 Call 112 - Emergency Services
+        </a>
+        <p class="service-note" data-i18n="emergency_helpline_note">Direct call to national emergency helpline</p>
+      </section>
+    </div>
+
+    <!-- Emergency Contacts Status -->
+    <section id="emergencyContactStatus" class="card section-card">
+      <div class="section-card-header">
+        <h2 class="section-card-title" data-i18n="contacts_status_title">Emergency Contacts Status</h2>
+      </div>
+      <div id="contactStatusList" class="contact-status-list">
+        <article class="contact-status-card" id="contactStatus1">
+          <div class="contact-status-info">
+            <h3 class="contact-name" data-i18n="contact_1_placeholder">Contact 1</h3>
+            <p class="contact-phone">--</p>
+          </div>
+          <div class="contact-status-meta">
+            <span class="badge badge-secondary call-status-badge" data-i18n="status_standby">Standby</span>
+            <span class="call-status-time">--</span>
+          </div>
+        </article>
+
+        <article class="contact-status-card" id="contactStatus2">
+          <div class="contact-status-info">
+            <h3 class="contact-name" data-i18n="contact_2_placeholder">Contact 2</h3>
+            <p class="contact-phone">--</p>
+          </div>
+          <div class="contact-status-meta">
+            <span class="badge badge-secondary call-status-badge" data-i18n="status_standby">Standby</span>
+            <span class="call-status-time">--</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Emergency Timeline -->
+    <section id="emergencyTimeline" class="card section-card">
+      <div class="section-card-header">
+        <h2 class="section-card-title" data-i18n="emergency_timeline_title">Emergency Timeline</h2>
+      </div>
+      <div id="emergencyTimelineList" class="timeline-list">
+        <p class="empty-state" data-i18n="no_past_emergencies">No past emergency events recorded.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Container -->
+  <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-dialog card">
+      <div class="modal-header">
+        <h2 id="modalTitle" class="modal-title"></h2>
+        <button type="button" class="icon-btn" id="modalCloseBtn" aria-label="Close Modal">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-text" id="loadingText" data-i18n="loading_text">Loading...</p>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/js/translations.js"></script>
+  <script src="/js/app.js"></script>
+  <script src="/js/inAppCall.js"></script>
+  <script src="/js/emergency.js"></script>
+</body>
+</html>

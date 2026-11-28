@@ -1,0 +1,674 @@
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { db } = require('../database/db');
+const notificationService = require('../services/notificationService');
+
+const router = express.Router();
+
+function authenticateToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'Access token required' });
+  try {
+    const user = jwt.verify(token, process.env.JWT_SECRET || 'default_secret');
+    req.user = user;
+    next();
+  } catch (err) {
+    return res.status(403).json({ error: 'Invalid or expired token' });
+  }
+}
+
+function toSqliteUtc(date) {
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function resolvePatientId(req, explicitId) {
+  if (explicitId !== undefined && explicitId !== null) {
+    const id = parseInt(explicitId, 10);
+    if (!Number.isNaN(id) && id > 0) return id;
+  }
+  if (req.user && req.user.role === 'patient') {
+    const row = db.prepare('SELECT id FROM patients WHERE user_id = ?').get(req.user.id);
+    if (row) return row.id;
+  }
+  return null;
+}
+
+/**
+ * Parses comma-separated timing strings such as "08:00, 14:00, 20:00",
+ * "8:00 AM, 8:00 PM", or "morning, night" into [{ hours, minutes }].
+ */
+function parseTimingSlots(timingStr) {
+  const keywordMap = {
+    morning: { hours: 8, minutes: 0 },
+    breakfast: { hours: 8, minutes: 0 },
+    noon: { hours: 12, minutes: 0 },
+    afternoon: { hours: 13, minutes: 0 },
+    lunch: { hours: 13, minutes: 0 },
+    evening: { hours: 18, minutes: 0 },
+    dinner: { hours: 19, minutes: 0 },
+    night: { hours: 21, minutes: 0 },
+    bedtime: { hours: 22, minutes: 0 },
+  };
+
+  const parts = String(timingStr || '')
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const slots = [];
+
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (keywordMap[lower]) {
+      slots.push(keywordMap[lower]);
+      continue;
+    }
+
+    const match = lower.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+    if (match) {
+      let hours = parseInt(match[1], 10);
+      const minutes = match[2] ? parseInt(match[2], 10) : 0;
+      const meridiem = match[3];
+
+      if (meridiem === 'pm' && hours < 12) hours += 12;
+      if (meridiem === 'am' && hours === 12) hours = 0;
+
+      if (hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+        slots.push({ hours, minutes });
+      }
+    }
+  }
+
+  return slots.length > 0 ? slots : [{ hours: 9, minutes: 0 }];
+}
+
+/**
+ * Generates medication_reminders rows for a medication based on timing and duration.
+ */
+function createRemindersForMedication(medication) {
+  const slots = parseTimingSlots(medication.timing);
+  const rawDays = parseInt(medication.duration_days, 10);
+  const days = !Number.isNaN(rawDays) && rawDays > 0 ? Math.min(rawDays, 365) : 1;
+
+  const baseDateStr = medication.start_date || new Date().toISOString().slice(0, 10);
+  const dateParts = baseDateStr.split('-').map((n) => parseInt(n, 10));
+  const startUtc =
+    dateParts.length === 3 && dateParts.every((n) => !Number.isNaN(n))
+      ? new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2]))
+      : new Date();
+
+  const insertStmt = db.prepare(
+    `INSERT INTO medication_reminders
+       (medication_id, patient_id, scheduled_time, status, retry_count, max_retries, reminder_window_start, reminder_window_end)
+     VALUES (?, ?, ?, 'pending', 0, 3, ?, ?)`
+  );
+
+  const created = [];
+
+  for (let dayOffset = 0; dayOffset < days; dayOffset++) {
+    for (const slot of slots) {
+      const scheduled = new Date(
+        Date.UTC(
+          startUtc.getUTCFullYear(),
+          startUtc.getUTCMonth(),
+          startUtc.getUTCDate() + dayOffset,
+          slot.hours,
+          slot.minutes,
+          0
+        )
+      );
+      const windowStart = new Date(scheduled.getTime() - 30 * 60 * 1000);
+      const windowEnd = new Date(scheduled.getTime() + 120 * 60 * 1000);
+
+      const info = insertStmt.run(
+        medication.id,
+        medication.patient_id,
+        toSqliteUtc(scheduled),
+        toSqliteUtc(windowStart),
+        toSqliteUtc(windowEnd)
+      );
+
+      created.push({
+        id: info.lastInsertRowid,
+        medication_id: medication.id,
+        patient_id: medication.patient_id,
+        scheduled_time: toSqliteUtc(scheduled),
+        status: 'pending',
+        reminder_window_start: toSqliteUtc(windowStart),
+        reminder_window_end: toSqliteUtc(windowEnd),
+      });
+    }
+  }
+
+  return created;
+}
+
+function handleGetReminders(req, res) {
+  try {
+    const patientId = resolvePatientId(req, req.params.patientId);
+    if (!patientId) {
+      return res.status(400).json({ error: 'Invalid patient ID' });
+    }
+
+    const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(patientId);
+    if (!patient) {
+      return res.status(404).json({ error: 'Patient not found' });
+    }
+
+    const reminders = db
+      .prepare(
+        `SELECT r.*, m.medicine_name, m.dose, m.timing, m.special_instructions
+         FROM medication_reminders r
+         JOIN medications m ON r.medication_id = m.id
+         WHERE r.patient_id = ?
+           AND r.status = 'pending'
+           AND datetime(r.scheduled_time) >= datetime('now', '-2 hours')
+         ORDER BY datetime(r.scheduled_time) ASC
+         LIMIT 25`
+      )
+      .all(patientId);
+
+    return res.json({ reminders });
+  } catch (err) {
+    console.error('Get upcoming reminders error:', err);
+    return res.status(500).json({ error: 'Failed to fetch upcoming reminders' });
+  }
+}
+
+function handleGetTodaySchedule(req, res) {
+  try {
+    const patientId = resolvePatientId(req, req.params.patientId);
+    if (!patientId) {
+      return res.status(400).json({ error: 'Invalid patient ID' });
+    }
+
+    const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(patientId);
+    if (!patient) {
+      return res.status(404).json({ error: 'Patient not found' });
+    }
+
+    const targetDate = req.query.date || new Date().toISOString().slice(0, 10);
+
+    const schedule = db
+      .prepare(
+        `SELECT r.*, m.medicine_name, m.dose, m.timing, m.frequency, m.duration_days, m.special_instructions
+         FROM medication_reminders r
+         JOIN medications m ON r.medication_id = m.id
+         WHERE r.patient_id = ?
+           AND date(r.scheduled_time) = date(?)
+         ORDER BY datetime(r.scheduled_time) ASC`
+      )
+      .all(patientId, targetDate);
+
+    const summary = {
+      date: targetDate,
+      total: schedule.length,
+      completed: schedule.filter((s) => s.status === 'completed').length,
+      pending: schedule.filter((s) => ['pending', 'calling'].includes(s.status)).length,
+      snoozed: schedule.filter((s) => s.status === 'snoozed').length,
+      missed: schedule.filter((s) => s.status === 'missed').length,
+    };
+
+    return res.json({ summary, schedule, medications: schedule });
+  } catch (err) {
+    console.error('Get today schedule error:', err);
+    return res.status(500).json({ error: "Failed to fetch today's medication schedule" });
+  }
+}
+
+function handleGetPatientHistory(req, res) {
+  try {
+    const patientId = resolvePatientId(req, req.params.patientId);
+    if (!patientId) {
+      return res.status(400).json({ error: 'Invalid patient ID' });
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT r.id AS reminder_id, r.medication_id, r.scheduled_time, r.status, r.retry_count,
+                m.medicine_name, m.dose,
+                c.call_status, c.patient_response, c.response_details, c.started_at, c.ended_at
+         FROM medication_reminders r
+         JOIN medications m ON r.medication_id = m.id
+         LEFT JOIN medication_call_logs c
+           ON c.id = (
+             SELECT id FROM medication_call_logs
+             WHERE reminder_id = r.id
+             ORDER BY id DESC LIMIT 1
+           )
+         WHERE r.patient_id = ?
+           AND (r.status != 'pending' OR c.id IS NOT NULL)
+         ORDER BY COALESCE(datetime(c.ended_at), datetime(r.updated_at), datetime(r.scheduled_time)) DESC
+         LIMIT 50`
+      )
+      .all(patientId);
+
+    return res.json({ history: rows, logs: rows });
+  } catch (err) {
+    console.error('Get patient medication history error:', err);
+    return res.status(500).json({ error: 'Failed to fetch medication history' });
+  }
+}
+
+// Self-scoped routes (must come before /:patientId)
+router.get('/reminders', authenticateToken, handleGetReminders);
+router.get('/today', authenticateToken, handleGetTodaySchedule);
+router.get('/history', authenticateToken, handleGetPatientHistory);
+
+router.get('/:patientId/reminders', authenticateToken, handleGetReminders);
+router.get('/:patientId/today', authenticateToken, handleGetTodaySchedule);
+router.get('/:patientId/history', authenticateToken, (req, res) => {
+  // Could be patientId OR medicationId depending on caller; check if :patientId matches a medication when caller wants single med history
+  const id = parseInt(req.params.patientId, 10);
+  if (Number.isNaN(id) || id <= 0) {
+    return res.status(400).json({ error: 'Invalid ID' });
+  }
+
+  const med = db.prepare('SELECT * FROM medications WHERE id = ?').get(id);
+  const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(id);
+
+  // If authenticated as a patient whose own patient.id matches `id` and caller passed patientId, return full patient history unless ?scope=medication
+  if (patient && req.query.scope !== 'medication' && (!med || (req.user.role === 'patient' && patient.id === resolvePatientId(req)))) {
+    return handleGetPatientHistory(req, res);
+  }
+
+  if (med) {
+    const reminders = db
+      .prepare('SELECT * FROM medication_reminders WHERE medication_id = ? ORDER BY datetime(scheduled_time) DESC')
+      .all(id);
+    const callLogs = db
+      .prepare(
+        `SELECT c.*, r.scheduled_time, r.status AS reminder_status
+         FROM medication_call_logs c
+         JOIN medication_reminders r ON c.reminder_id = r.id
+         WHERE r.medication_id = ?
+         ORDER BY datetime(c.started_at) DESC, c.id DESC`
+      )
+      .all(id);
+    return res.json({ medication: med, reminders, call_logs: callLogs, history: callLogs });
+  }
+
+  return handleGetPatientHistory(req, res);
+});
+
+/**
+ * GET /api/medications/:patientId
+ * Get all active medications for a patient (is_active = 1).
+ */
+router.get('/:patientId', authenticateToken, (req, res) => {
+  try {
+    const patientId = parseInt(req.params.patientId, 10);
+    if (Number.isNaN(patientId) || patientId <= 0) {
+      return res.status(400).json({ error: 'Invalid patient ID' });
+    }
+
+    const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(patientId);
+    if (!patient) {
+      return res.status(404).json({ error: 'Patient not found' });
+    }
+
+    const medications = db
+      .prepare(
+        `SELECT * FROM medications
+         WHERE patient_id = ? AND is_active = 1
+         ORDER BY created_at DESC, id DESC`
+      )
+      .all(patientId);
+
+    return res.json({ medications });
+  } catch (err) {
+    console.error('Get active medications error:', err);
+    return res.status(500).json({ error: 'Failed to fetch medications' });
+  }
+});
+
+/**
+ * POST /api/medications
+ * Create a new medication and generate scheduled reminders based on timing and duration.
+ */
+router.post('/', authenticateToken, (req, res) => {
+  try {
+    const {
+      medicine_name,
+      dose,
+      timing,
+      frequency = null,
+      duration_days = 7,
+      start_date = null,
+      patient_id,
+      recovery_plan_id = null,
+      special_instructions = null,
+    } = req.body;
+
+    const resolvedPatientId = resolvePatientId(req, patient_id);
+
+    if (!medicine_name || !String(medicine_name).trim()) {
+      return res.status(400).json({ error: 'medicine_name is required' });
+    }
+    if (!dose || !String(dose).trim()) {
+      return res.status(400).json({ error: 'dose is required' });
+    }
+    if (!timing || !String(timing).trim()) {
+      return res.status(400).json({ error: 'timing is required' });
+    }
+    if (!resolvedPatientId) {
+      return res.status(400).json({ error: 'patient_id is required' });
+    }
+
+    const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(resolvedPatientId);
+    if (!patient) {
+      return res.status(404).json({ error: 'Patient not found' });
+    }
+
+    if (recovery_plan_id !== null && recovery_plan_id !== undefined) {
+      const plan = db.prepare('SELECT id FROM recovery_plans WHERE id = ?').get(recovery_plan_id);
+      if (!plan) {
+        return res.status(404).json({ error: 'Recovery plan not found' });
+      }
+    }
+
+    const resolvedStartDate = start_date || new Date().toISOString().slice(0, 10);
+    const parsedDays = parseInt(duration_days, 10);
+    const resolvedDays = !Number.isNaN(parsedDays) && parsedDays > 0 ? parsedDays : 1;
+
+    let endDate = null;
+    const startObj = new Date(`${resolvedStartDate}T00:00:00Z`);
+    if (!Number.isNaN(startObj.getTime())) {
+      const endObj = new Date(startObj.getTime() + (resolvedDays - 1) * 86400000);
+      endDate = endObj.toISOString().slice(0, 10);
+    }
+
+    const tx = db.transaction(() => {
+      const insertMed = db
+        .prepare(
+          `INSERT INTO medications
+             (recovery_plan_id, patient_id, medicine_name, dose, timing, frequency, duration_days, start_date, end_date, special_instructions, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+        )
+        .run(
+          recovery_plan_id || null,
+          patient.id,
+          String(medicine_name).trim(),
+          String(dose).trim(),
+          String(timing).trim(),
+          frequency ? String(frequency).trim() : null,
+          resolvedDays,
+          resolvedStartDate,
+          endDate,
+          special_instructions ? String(special_instructions).trim() : null
+        );
+
+      const medication = db
+        .prepare('SELECT * FROM medications WHERE id = ?')
+        .get(insertMed.lastInsertRowid);
+
+      const reminders = createRemindersForMedication(medication);
+      return { medication, reminders };
+    });
+
+    const { medication, reminders } = tx();
+
+    return res.status(201).json({
+      message: 'Medication and reminders created successfully',
+      medication,
+      reminders_created: reminders.length,
+      reminders,
+    });
+  } catch (err) {
+    console.error('Create medication error:', err);
+    return res.status(500).json({ error: 'Failed to create medication' });
+  }
+});
+
+/**
+ * Helper to resolve reminder & medication from `:id` (either reminderId or medicationId).
+ */
+function resolveTargetReminder(idParam, preferredStatuses = ['pending', 'calling', 'snoozed']) {
+  const id = parseInt(idParam, 10);
+  if (Number.isNaN(id) || id <= 0) return { error: 'Invalid ID', status: 400 };
+
+  const asReminder = db.prepare('SELECT * FROM medication_reminders WHERE id = ?').get(id);
+  const asMedication = db.prepare('SELECT * FROM medications WHERE id = ?').get(id);
+
+  if (asReminder && preferredStatuses.includes(asReminder.status)) {
+    const med = db.prepare('SELECT * FROM medications WHERE id = ?').get(asReminder.medication_id);
+    return { reminder: asReminder, medication: med };
+  }
+
+  if (asMedication) {
+    const placeholders = preferredStatuses.map(() => '?').join(', ');
+    const rem = db
+      .prepare(
+        `SELECT * FROM medication_reminders
+         WHERE medication_id = ? AND status IN (${placeholders})
+         ORDER BY CASE WHEN datetime(scheduled_time) <= datetime('now') THEN 0 ELSE 1 END,
+                  datetime(scheduled_time) ASC
+         LIMIT 1`
+      )
+      .get(asMedication.id, ...preferredStatuses);
+    if (rem) return { reminder: rem, medication: asMedication };
+  }
+
+  if (asReminder) {
+    const med = db.prepare('SELECT * FROM medications WHERE id = ?').get(asReminder.medication_id);
+    return { reminder: asReminder, medication: med };
+  }
+
+  if (!asMedication) {
+    return { error: 'Medication or reminder not found', status: 404 };
+  }
+
+  return { error: 'No active reminder found for this medication', status: 404 };
+}
+
+/**
+ * POST /api/medications/:id/confirm
+ * Patient confirms taking medication (patient-reported).
+ */
+router.post('/:id/confirm', authenticateToken, (req, res) => {
+  try {
+    const resolved = resolveTargetReminder(req.params.id, ['pending', 'calling', 'snoozed']);
+    if (resolved.error) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+
+    const { reminder, medication } = resolved;
+    const details = req.body && req.body.notes ? String(req.body.notes) : 'Confirmed by patient via app';
+
+    const tx = db.transaction(() => {
+      db.prepare(
+        `UPDATE medication_reminders
+         SET status = 'completed', updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      ).run(reminder.id);
+
+      const logResult = db
+        .prepare(
+          `INSERT INTO medication_call_logs
+             (reminder_id, patient_id, call_status, patient_response, response_details, ended_at)
+           VALUES (?, ?, 'completed', 'taken', ?, CURRENT_TIMESTAMP)`
+        )
+        .run(reminder.id, medication.patient_id, details);
+
+      const updatedReminder = db
+        .prepare('SELECT * FROM medication_reminders WHERE id = ?')
+        .get(reminder.id);
+      const callLog = db
+        .prepare('SELECT * FROM medication_call_logs WHERE id = ?')
+        .get(logResult.lastInsertRowid);
+
+      return { updatedReminder, callLog };
+    });
+
+    const { updatedReminder, callLog } = tx();
+
+    return res.json({
+      message: 'Medication intake confirmed (patient-reported)',
+      medication,
+      reminder: updatedReminder,
+      call_log: callLog,
+    });
+  } catch (err) {
+    console.error('Confirm medication error:', err);
+    return res.status(500).json({ error: 'Failed to confirm medication' });
+  }
+});
+
+/**
+ * POST /api/medications/:id/remind-later
+ * Patient requests a 10-minute snooze reminder within the approved window.
+ */
+router.post('/:id/remind-later', authenticateToken, (req, res) => {
+  try {
+    const resolved = resolveTargetReminder(req.params.id, ['pending', 'calling']);
+    if (resolved.error) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+
+    const { reminder, medication } = resolved;
+
+    const existingQueuedSnooze = db
+      .prepare(
+        `SELECT * FROM medication_reminders
+         WHERE medication_id = ?
+           AND status = 'pending'
+           AND retry_count > 0
+           AND datetime(scheduled_time) > datetime('now')
+           AND datetime(scheduled_time) <= datetime('now', '+15 minutes')
+         LIMIT 1`
+      )
+      .get(medication.id);
+
+    if (existingQueuedSnooze) {
+      return res.status(409).json({
+        error: 'A 10-minute reminder is already scheduled for this medication',
+        existing_reminder: existingQueuedSnooze,
+      });
+    }
+
+    const now = new Date();
+    if (reminder.reminder_window_end) {
+      const windowEnd = new Date(reminder.reminder_window_end.replace(' ', 'T') + 'Z');
+      if (!Number.isNaN(windowEnd.getTime()) && now > windowEnd) {
+        return res.status(400).json({ error: 'Reminder window has expired for this dose' });
+      }
+    }
+
+    if (reminder.retry_count >= reminder.max_retries) {
+      return res.status(400).json({ error: 'Maximum snooze retries reached for this reminder' });
+    }
+
+    const newScheduledDate = new Date(now.getTime() + 10 * 60 * 1000);
+    const newScheduledStr = toSqliteUtc(newScheduledDate);
+    const nextRetryCount = reminder.retry_count + 1;
+
+    const tx = db.transaction(() => {
+      db.prepare(
+        `UPDATE medication_reminders
+         SET status = 'snoozed',
+             retry_count = ?,
+             next_retry_time = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      ).run(nextRetryCount, newScheduledStr, reminder.id);
+
+      const newReminderRes = db
+        .prepare(
+          `INSERT INTO medication_reminders
+             (medication_id, patient_id, scheduled_time, status, retry_count, max_retries, reminder_window_start, reminder_window_end)
+           VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`
+        )
+        .run(
+          medication.id,
+          medication.patient_id,
+          newScheduledStr,
+          nextRetryCount,
+          reminder.max_retries,
+          reminder.reminder_window_start,
+          reminder.reminder_window_end
+        );
+
+      const updatedOriginal = db
+        .prepare('SELECT * FROM medication_reminders WHERE id = ?')
+        .get(reminder.id);
+      const newReminder = db
+        .prepare('SELECT * FROM medication_reminders WHERE id = ?')
+        .get(newReminderRes.lastInsertRowid);
+
+      return { updatedOriginal, newReminder };
+    });
+
+    const { updatedOriginal, newReminder } = tx();
+
+    return res.status(201).json({
+      message: 'Reminder snoozed for 10 minutes',
+      snoozed_reminder: updatedOriginal,
+      new_reminder: newReminder,
+    });
+  } catch (err) {
+    console.error('Remind later error:', err);
+    return res.status(500).json({ error: 'Failed to snooze medication reminder' });
+  }
+});
+
+/**
+ * POST /api/medications/:id/problem
+ * Patient reports a problem taking medication; immediately alerts linked caregivers.
+ */
+router.post('/:id/problem', authenticateToken, (req, res) => {
+  try {
+    const resolved = resolveTargetReminder(req.params.id, ['pending', 'calling', 'snoozed', 'completed', 'missed']);
+    if (resolved.error) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+
+    const { reminder, medication } = resolved;
+    const notes = req.body && req.body.notes ? String(req.body.notes).trim() : 'Patient reported an issue taking medication';
+
+    db.prepare(
+      `INSERT INTO medication_call_logs
+         (reminder_id, patient_id, call_status, patient_response, response_details, ended_at)
+       VALUES (?, ?, 'completed', 'problem', ?, CURRENT_TIMESTAMP)`
+    ).run(reminder.id, medication.patient_id, notes);
+
+    const patientInfo = db
+      .prepare(
+        `SELECT u.name AS patient_name FROM patients p JOIN users u ON p.user_id = u.id WHERE p.id = ?`
+      )
+      .get(medication.patient_id);
+
+    const caregivers = db
+      .prepare(
+        `SELECT c.user_id
+         FROM caregiver_relationships cr
+         JOIN caregivers c ON cr.caregiver_id = c.id
+         WHERE cr.patient_id = ? AND cr.status IN ('active', 'accepted', 'approved')`
+      )
+      .all(medication.patient_id);
+
+    for (const cg of caregivers) {
+      notificationService.createNotification({
+        userId: cg.user_id,
+        type: 'medication_problem',
+        title: `URGENT: Medication Problem Reported by ${patientInfo ? patientInfo.patient_name : 'Patient'}`,
+        message: `${medication.medicine_name} (${medication.dose}): ${notes}`,
+        relatedEventType: 'medication_reminder',
+        relatedEventId: reminder.id,
+      });
+    }
+
+    return res.json({
+      message: 'Medication issue reported and caregiver notified',
+      medication,
+      reminder,
+    });
+  } catch (err) {
+    console.error('Report medication problem error:', err);
+    return res.status(500).json({ error: 'Failed to report medication problem' });
+  }
+});
+
+router.createRemindersForMedication = createRemindersForMedication;
+
+module.exports = router;

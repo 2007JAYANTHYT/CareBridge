@@ -1,0 +1,496 @@
+let caregiverPatients = [];
+let selectedPatientId = null;
+let caregiverAlertTimer = null;
+
+document.addEventListener('DOMContentLoaded', () => {
+  initCaregiverDashboard();
+});
+
+function initCaregiverDashboard() {
+  const user = getUserData();
+  if (user && user.role === 'patient' && window.location.pathname.includes('caregiver.html')) {
+    window.location.href = '/patient.html';
+    return;
+  }
+
+  if (user) {
+    const cgName = document.getElementById('caregiverName');
+    if (cgName) cgName.textContent = user.name || 'Caregiver';
+  }
+
+  setupCaregiverPatientLinking();
+  loadCaregiverDashboard();
+
+  if (caregiverAlertTimer) clearInterval(caregiverAlertTimer);
+  caregiverAlertTimer = setInterval(pollAlerts, 15000);
+
+  window.addEventListener('languageChanged', () => {
+    loadCaregiverDashboard();
+  });
+}
+
+function setupCaregiverPatientLinking() {
+  const patientSelect = document.getElementById('patientSelect');
+  if (patientSelect) {
+    patientSelect.addEventListener('change', (e) => {
+      if (e.target.value) selectPatient(e.target.value);
+    });
+  }
+
+  const linkBtn = document.getElementById('linkPatientBtn');
+  if (linkBtn) {
+    linkBtn.addEventListener('click', openLinkPatientModal);
+  }
+
+  const reqConsentBtn = document.getElementById('requestConsentBtn');
+  if (reqConsentBtn) {
+    reqConsentBtn.addEventListener('click', () => {
+      showToast('Ask the patient to grant consent under "Connected Caregivers & Consent" on their dashboard.', 'info');
+    });
+  }
+}
+
+function openLinkPatientModal() {
+  const html = `
+    <div class="form-group">
+      <label for="linkPatientEmailInput">Patient Email Address</label>
+      <input type="email" id="linkPatientEmailInput" class="form-control" placeholder="patient@example.com" required />
+    </div>
+    <div class="form-group">
+      <label for="linkPatientRelInput">${escapeHtml(t('relation'))}</label>
+      <input type="text" id="linkPatientRelInput" class="form-control" value="Family Caregiver" />
+    </div>
+  `;
+  showModal(t('linkPatientBtn'), html, async () => {
+    const patientEmail = document.getElementById('linkPatientEmailInput').value.trim();
+    const relationship = document.getElementById('linkPatientRelInput').value.trim();
+    if (!patientEmail) {
+      showToast(t('requiredFieldsMissing'), 'warning');
+      return false;
+    }
+    try {
+      const res = await apiCall('/api/caregiver/link-patient', {
+        method: 'POST',
+        body: JSON.stringify({ patientEmail, relationship })
+      });
+      showToast((res && res.message) || t('success'), 'success');
+      await loadCaregiverDashboard();
+    } catch (err) {
+      showToast(err.message || t('error'), 'error');
+      return false;
+    }
+  });
+}
+
+async function loadCaregiverDashboard() {
+  showLoading();
+  try {
+    const [patientsRes, alertsRes, emergenciesRes] = await Promise.allSettled([
+      apiCall('/api/caregiver/patients'),
+      apiCall('/api/caregiver/alerts'),
+      apiCall('/api/caregiver/emergencies')
+    ]);
+
+    if (patientsRes.status === 'fulfilled' && patientsRes.value) {
+      caregiverPatients = patientsRes.value.patients || [];
+      renderPatientList(caregiverPatients);
+
+      if (caregiverPatients.length > 0) {
+        const targetId = selectedPatientId || caregiverPatients[0].id;
+        await selectPatient(targetId);
+      }
+    } else {
+      renderPatientList([]);
+    }
+
+    if (alertsRes.status === 'fulfilled' && alertsRes.value) {
+      const alerts = alertsRes.value.alerts || [];
+      renderAlerts(alerts);
+    } else {
+      renderAlerts([]);
+    }
+
+    if (emergenciesRes.status === 'fulfilled' && emergenciesRes.value) {
+      const events = emergenciesRes.value.emergencies || emergenciesRes.value.events || [];
+      renderEmergencyEvents(events);
+    } else {
+      renderEmergencyEvents([]);
+    }
+  } catch (err) {
+    showToast(err.message || t('error'), 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function renderPatientList(patients) {
+  const selectEl = document.getElementById('patientSelect');
+  if (selectEl) {
+    const current = selectedPatientId || selectEl.value;
+    selectEl.innerHTML = `<option value="">${escapeHtml(t('select_patient_placeholder'))}</option>` +
+      patients.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.consentStatus === 'granted' ? t('consentGranted') : t('consentPending'))})</option>`).join('');
+    if (current && patients.some(p => String(p.id) === String(current))) {
+      selectEl.value = current;
+    } else if (patients.length) {
+      selectEl.value = patients[0].id;
+    }
+  }
+}
+
+async function selectPatient(patientId) {
+  if (!patientId) return;
+  selectedPatientId = patientId;
+
+  const selectEl = document.getElementById('patientSelect');
+  if (selectEl) selectEl.value = patientId;
+
+  const patientObj = caregiverPatients.find(p => String(p.id) === String(patientId));
+  const consentBanner = document.getElementById('consentSection');
+  const hasConsent = patientObj && patientObj.consentStatus === 'granted';
+
+  if (patientObj) {
+    renderSelectedPatientOverview(patientObj);
+  }
+
+  if (consentBanner) {
+    consentBanner.classList.toggle('hidden', Boolean(hasConsent));
+  }
+
+  if (!hasConsent) {
+    renderMedicationSchedule([]);
+    renderAdherenceStats({ adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 });
+    return;
+  }
+
+  try {
+    const [medsRes, adherenceRes] = await Promise.allSettled([
+      apiCall(`/api/caregiver/patients/${patientId}/medications`),
+      apiCall(`/api/caregiver/patients/${patientId}/adherence`)
+    ]);
+
+    if (medsRes.status === 'fulfilled' && medsRes.value) {
+      const meds = medsRes.value.schedule || medsRes.value.medications || [];
+      renderMedicationSchedule(meds);
+    } else {
+      renderMedicationSchedule([]);
+    }
+
+    if (adherenceRes.status === 'fulfilled' && adherenceRes.value) {
+      renderAdherenceStats(adherenceRes.value);
+    } else {
+      renderAdherenceStats({ adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 });
+    }
+  } catch (err) {
+    showToast(err.message || t('error'), 'error');
+  }
+}
+
+function renderSelectedPatientOverview(patient) {
+  const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  set('overviewPatientName', patient.name || '--');
+  set('overviewBloodGroup', patient.blood_group || 'N/A');
+  set('overviewAllergies', patient.allergies || 'None');
+
+  const consentBadge = document.getElementById('overviewConsentBadge');
+  const granted = patient.consentStatus === 'granted';
+  if (consentBadge) {
+    consentBadge.textContent = granted ? t('consentGranted') : t('consentPending');
+    consentBadge.className = `badge ${granted ? 'badge-success' : 'badge-warning'}`;
+  }
+}
+
+function renderMedicationSchedule(meds) {
+  const container = document.getElementById('caregiverMedList') || document.getElementById('medicationScheduleList');
+  if (!container) return;
+
+  container.innerHTML = '';
+  if (!meds || !meds.length) {
+    container.innerHTML = `<p class="empty-state">${escapeHtml(t('no_patient_meds'))}</p>`;
+    return;
+  }
+
+  meds.forEach(med => {
+    const rawStatus = (med.status || 'pending').toLowerCase();
+    const status = rawStatus === 'taken' ? 'completed' : rawStatus;
+    const badgeClass = status === 'completed' ? 'badge-success' : status === 'missed' ? 'badge-danger' : status === 'snoozed' ? 'badge-info' : 'badge-warning';
+
+    const row = document.createElement('div');
+    row.className = `medication-card status-${status}`;
+    row.innerHTML = `
+      <div class="status-strip ${status === 'completed' ? 'taken' : status}"></div>
+      <div class="med-info">
+        <div class="med-name">
+          <span>${escapeHtml(med.medicine_name || med.medicineName)}</span>
+          <span class="badge badge-primary">${escapeHtml(med.dose || '')}</span>
+          <span class="badge ${badgeClass}">${escapeHtml(t(status))}</span>
+        </div>
+        <div class="med-time">
+          ${formatTime(med.scheduled_time || med.timing)}
+          ${med.takenAt ? ` • Confirmed: ${formatDateTime(med.takenAt)}` : ''}
+        </div>
+      </div>
+    `;
+    container.appendChild(row);
+  });
+}
+
+function renderAdherenceStats(data) {
+  const stats = (data && data.adherence) || data || {};
+  const total = Number(stats.total || 0);
+  const taken = Number(stats.taken || stats.completed || 0);
+  const missed = Number(stats.missed || 0);
+  const snoozed = Number(stats.snoozed || 0);
+  const rate = stats.adherenceRate !== undefined
+    ? Math.round(Number(stats.adherenceRate))
+    : (total > 0 ? Math.round((taken / total) * 100) : 0);
+
+  const takenPct = total > 0 ? Math.round((taken / total) * 100) : 0;
+  const missedPct = total > 0 ? Math.round((missed / total) * 100) : 0;
+  const snoozedPct = total > 0 ? Math.round((snoozed / total) * 100) : 0;
+
+  const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  const setWidth = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${pct}%`; };
+
+  set('overallAdherenceScore', `${rate}%`);
+  set('adherenceTakenPct', `${takenPct}% (${taken})`);
+  set('adherenceMissedPct', `${missedPct}% (${missed})`);
+  set('adherenceSnoozedPct', `${snoozedPct}% (${snoozed})`);
+
+  setWidth('adherenceTakenBar', takenPct);
+  setWidth('adherenceMissedBar', missedPct);
+  setWidth('adherenceSnoozedBar', snoozedPct);
+}
+
+function renderAlerts(alerts) {
+  const medContainer = document.getElementById('medicationAlertsList');
+  const notifList = document.getElementById('notificationList');
+  const unread = alerts.filter(a => !a.is_read);
+  updateNotificationBadge(unread.length);
+
+  if (medContainer) {
+    const medAlerts = alerts.filter(a => !['emergency_sos', 'emergency_unanswered'].includes(a.type));
+    if (!medAlerts.length) {
+      medContainer.innerHTML = `<p class="empty-state">${escapeHtml(t('no_medication_alerts'))}</p>`;
+    } else {
+      medContainer.innerHTML = medAlerts.slice(0, 10).map(a => `
+        <div class="alert ${a.type === 'medication_problem' ? 'alert-danger' : 'alert-warning'}">
+          <div style="flex:1">
+            <div class="flex-between">
+              <strong>${escapeHtml(a.title)}</strong>
+              <small>${formatDateTime(a.created_at)}</small>
+            </div>
+            <p class="mt-1 mb-1">${escapeHtml(a.message || '')}</p>
+            ${!a.is_read ? `<button type="button" class="btn btn-sm btn-outline mark-alert-btn" data-id="${escapeHtml(a.id)}">${escapeHtml(t('markRead'))}</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+
+      medContainer.querySelectorAll('.mark-alert-btn').forEach(btn => {
+        btn.addEventListener('click', () => markAlertRead(btn.dataset.id));
+      });
+    }
+  }
+
+  if (notifList) {
+    if (!unread.length) {
+      notifList.innerHTML = `<li class="empty-state">${escapeHtml(t('no_notifications'))}</li>`;
+    } else {
+      notifList.innerHTML = unread.map(a => `
+        <li class="notification-item unread">
+          <div class="notif-title">${escapeHtml(a.title)}</div>
+          <p>${escapeHtml(a.message || '')}</p>
+          <small class="notif-time">${formatDateTime(a.created_at)}</small>
+          <button type="button" class="btn btn-sm btn-outline mt-1 mark-alert-btn" data-id="${escapeHtml(a.id)}">${escapeHtml(t('markRead'))}</button>
+        </li>
+      `).join('');
+
+      notifList.querySelectorAll('.mark-alert-btn').forEach(btn => {
+        btn.addEventListener('click', () => markAlertRead(btn.dataset.id));
+      });
+    }
+  }
+}
+
+async function markAlertRead(alertId) {
+  try {
+    await apiCall(`/api/caregiver/notifications/${alertId}/read`, { method: 'PUT' });
+    pollAlerts();
+  } catch (err) {
+    showToast(err.message || t('error'), 'error');
+  }
+}
+
+function renderEmergencyEvents(events) {
+  const alertsContainer = document.getElementById('emergencyAlertsList');
+  const timelineContainer = document.getElementById('emergencyEventsTimeline');
+  const pendingContainer = document.getElementById('pendingActionsList');
+
+  const activeEvents = events.filter(e => e.status !== 'resolved');
+
+  if (alertsContainer) {
+    if (!activeEvents.length) {
+      alertsContainer.innerHTML = `<p class="empty-state">${escapeHtml(t('no_emergency_alerts'))}</p>`;
+    } else {
+      alertsContainer.innerHTML = activeEvents.map(ev => {
+        const hasCoords = ev.latitude !== null && ev.latitude !== undefined && ev.longitude !== null && ev.longitude !== undefined;
+        const callLogs = Array.isArray(ev.call_logs) ? ev.call_logs : [];
+        return `
+          <div class="alert alert-danger" style="flex-direction:column;">
+            <div class="flex-between w-100">
+              <strong>🚨 ${escapeHtml(ev.patientName || ev.patient_name || 'Patient')}</strong>
+              <span class="badge ${ev.status === 'acknowledged' ? 'badge-warning' : 'badge-danger'}">${escapeHtml(t(ev.status))}</span>
+            </div>
+            <small>${formatDateTime(ev.triggered_at)}</small>
+            <p class="mt-1 mb-1">
+              📍 ${hasCoords ? `${escapeHtml(t('locationShared'))}: ${Number(ev.latitude).toFixed(4)}, ${Number(ev.longitude).toFixed(4)}` : escapeHtml(t('locationUnavailable'))}
+            </p>
+            ${callLogs.length ? `
+              <div class="w-100 mb-1">
+                ${callLogs.map(cl => {
+                  const answered = Number(cl.answered) === 1 || cl.call_status === 'answered';
+                  const unanswered = ['unanswered', 'failed', 'no-answer'].includes(cl.call_status);
+                  return `<span class="badge ${answered ? 'badge-success' : unanswered ? 'badge-danger' : 'badge-warning'} mr-1">
+                    📞 ${escapeHtml(cl.contact_name || 'Contact')}: ${escapeHtml(cl.call_status)}
+                  </span>`;
+                }).join('')}
+              </div>
+            ` : ''}
+            <div class="flex gap-1 mt-1">
+              ${ev.status === 'active' ? `<button type="button" class="btn btn-sm btn-warning ack-emergency-btn" data-id="${escapeHtml(ev.id)}">${escapeHtml(t('acknowledge'))}</button>` : ''}
+              <button type="button" class="btn btn-sm btn-success resolve-emergency-btn" data-id="${escapeHtml(ev.id)}">${escapeHtml(t('resolve'))}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      alertsContainer.querySelectorAll('.ack-emergency-btn').forEach(btn => {
+        btn.addEventListener('click', () => acknowledgeEmergency(btn.dataset.id));
+      });
+      alertsContainer.querySelectorAll('.resolve-emergency-btn').forEach(btn => {
+        btn.addEventListener('click', () => resolveEmergency(btn.dataset.id));
+      });
+    }
+  }
+
+  if (timelineContainer) {
+    if (!events.length) {
+      timelineContainer.innerHTML = `<p class="empty-state">${escapeHtml(t('no_emergency_events'))}</p>`;
+    } else {
+      timelineContainer.innerHTML = `<div class="timeline">` + events.slice(0, 10).map(ev => {
+        const cls = ev.status === 'resolved' ? 'completed' : ev.status === 'acknowledged' ? 'warning' : 'danger';
+        return `
+          <div class="timeline-item ${cls}">
+            <div class="timeline-date">${formatDateTime(ev.triggered_at)}</div>
+            <div class="timeline-content">
+              <strong>${escapeHtml(ev.patientName || ev.patient_name || 'Patient')}</strong>
+              <span class="badge ${ev.status === 'resolved' ? 'badge-success' : 'badge-danger'} ml-1">${escapeHtml(t(ev.status))}</span>
+              ${ev.resolution_notes ? `<p class="mt-1">${escapeHtml(ev.resolution_notes)}</p>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('') + `</div>`;
+    }
+  }
+
+  if (pendingContainer) {
+    if (!activeEvents.length) {
+      pendingContainer.innerHTML = `<li class="empty-state">${escapeHtml(t('no_pending_actions'))}</li>`;
+    } else {
+      pendingContainer.innerHTML = activeEvents.map(ev => `
+        <li>🚨 Active SOS from <strong>${escapeHtml(ev.patientName || ev.patient_name || 'Patient')}</strong> (${escapeHtml(t(ev.status))})</li>
+      `).join('');
+    }
+  }
+}
+
+async function acknowledgeEmergency(eventId) {
+  try {
+    showLoading();
+    await apiCall(`/api/caregiver/emergencies/${eventId}/acknowledge`, {
+      method: 'POST',
+      body: JSON.stringify({ acknowledgedAt: new Date().toISOString() })
+    });
+    showToast(t('acknowledged'), 'success');
+    await pollAlerts();
+  } catch (err) {
+    showToast(err.message || t('error'), 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function resolveEmergency(eventId) {
+  const modalContent = `
+    <div class="form-group">
+      <label for="resolutionNotesInput">${escapeHtml(t('resolutionNotes'))}</label>
+      <textarea id="resolutionNotesInput" class="form-control" rows="3" placeholder="Describe how the emergency was resolved..."></textarea>
+    </div>
+  `;
+
+  showModal(t('resolve'), modalContent, async () => {
+    const notes = document.getElementById('resolutionNotesInput').value.trim();
+    try {
+      showLoading();
+      await apiCall(`/api/caregiver/emergencies/${eventId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({
+          resolutionNotes: notes,
+          resolvedAt: new Date().toISOString()
+        })
+      });
+      showToast(t('resolved'), 'success');
+      await pollAlerts();
+    } catch (err) {
+      showToast(err.message || t('error'), 'error');
+      return false;
+    } finally {
+      hideLoading();
+    }
+  });
+}
+
+async function pollAlerts() {
+  try {
+    const [alertsRes, emergenciesRes] = await Promise.allSettled([
+      apiCall('/api/caregiver/alerts'),
+      apiCall('/api/caregiver/emergencies')
+    ]);
+
+    if (alertsRes.status === 'fulfilled' && alertsRes.value) {
+      renderAlerts(alertsRes.value.alerts || []);
+    }
+
+    if (emergenciesRes.status === 'fulfilled' && emergenciesRes.value) {
+      renderEmergencyEvents(emergenciesRes.value.emergencies || emergenciesRes.value.events || []);
+    }
+
+    if (selectedPatientId) {
+      const patientObj = caregiverPatients.find(p => String(p.id) === String(selectedPatientId));
+      if (patientObj && patientObj.consentStatus === 'granted') {
+        const [medsRes, adherenceRes] = await Promise.allSettled([
+          apiCall(`/api/caregiver/patients/${selectedPatientId}/medications`),
+          apiCall(`/api/caregiver/patients/${selectedPatientId}/adherence`)
+        ]);
+        if (medsRes.status === 'fulfilled' && medsRes.value) {
+          renderMedicationSchedule(medsRes.value.schedule || medsRes.value.medications || []);
+        }
+        if (adherenceRes.status === 'fulfilled' && adherenceRes.value) {
+          renderAdherenceStats(adherenceRes.value);
+        }
+      }
+    }
+  } catch (_) {
+    /* silent background polling */
+  }
+}
+
+window.loadCaregiverDashboard = loadCaregiverDashboard;
+window.renderPatientList = renderPatientList;
+window.selectPatient = selectPatient;
+window.renderMedicationSchedule = renderMedicationSchedule;
+window.renderAdherenceStats = renderAdherenceStats;
+window.renderAlerts = renderAlerts;
+window.renderEmergencyEvents = renderEmergencyEvents;
+window.acknowledgeEmergency = acknowledgeEmergency;
+window.resolveEmergency = resolveEmergency;
+window.pollAlerts = pollAlerts;

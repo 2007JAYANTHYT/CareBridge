@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="recovery_page_title">MediVox - Recovery Plan Details</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="recovery-page">
+  <header class="site-header">
+    <nav class="navbar container" aria-label="Recovery Plan Navigation">
+      <a href="/index.html" class="navbar-brand">
+        <span class="brand-icon" aria-hidden="true">🩺</span>
+        <span class="brand-name" data-i18n="brand_name">MediVox</span>
+      </a>
+
+      <div class="navbar-actions">
+        <a href="/patient.html" class="btn btn-outline btn-sm" id="backToDashboardNav" data-i18n="btn_back_dashboard">&larr; Back to Dashboard</a>
+        <div class="lang-selector-wrapper">
+          <label for="languageSelector" class="sr-only" data-i18n="select_language">Language</label>
+          <select id="languageSelector" class="lang-selector" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="te">తెలుగు</option>
+            <option value="hi">हिंदी</option>
+            <option value="kn">ಕನ್ನಡ</option>
+          </select>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container page-main">
+    <section class="page-header plan-header">
+      <div>
+        <h1 class="page-title" data-i18n="recovery_detail_title">Recovery Plan Review</h1>
+        <p class="page-meta">
+          <span data-i18n="label_plan_date">Plan Date:</span>
+          <span id="planDateDisplay">--</span>
+        </p>
+      </div>
+      <div class="plan-status-wrapper">
+        <span id="planStatusBadge" class="badge badge-warning" data-i18n="status_unverified">Unverified</span>
+      </div>
+    </section>
+
+    <div class="recovery-layout">
+      <!-- Document Preview Section -->
+      <section id="docPreview" class="card section-card">
+        <div class="section-card-header">
+          <h2 class="section-card-title" data-i18n="doc_preview_title">Uploaded Document Preview</h2>
+        </div>
+        <div id="docPreviewContent" class="doc-preview-box">
+          <p class="empty-state" data-i18n="doc_preview_placeholder">No document uploaded yet, or preview unavailable for this file type.</p>
+        </div>
+      </section>
+
+      <!-- Extracted Information Section -->
+      <section id="extractedInfo" class="extracted-info-section">
+        <div class="info-cards-grid">
+          <article class="card section-card" id="doctorInfoCard">
+            <h2 class="section-card-title" data-i18n="doctor_info_title">Doctor &amp; Hospital Information</h2>
+            <div class="form-group">
+              <label for="doctorNameInput" class="form-label" data-i18n="label_doctor_name">Doctor Name</label>
+              <input type="text" id="doctorNameInput" class="form-control" placeholder="Dr. Name">
+            </div>
+            <div class="form-group">
+              <label for="hospitalNameInput" class="form-label" data-i18n="label_hospital_name">Hospital Name</label>
+              <input type="text" id="hospitalNameInput" class="form-control" placeholder="Hospital Name">
+            </div>
+          </article>
+
+          <article class="card section-card" id="datesCard">
+            <h2 class="section-card-title" data-i18n="dates_info_title">Important Dates</h2>
+            <div class="form-group">
+              <label for="dischargeDateInput" class="form-label" data-i18n="label_discharge_date">Discharge Date</label>
+              <input type="date" id="dischargeDateInput" class="form-control">
+            </div>
+            <div class="form-group">
+              <label for="followUpDateInput" class="form-label" data-i18n="label_followup_date">Follow-up Date</label>
+              <input type="date" id="followUpDateInput" class="form-control">
+            </div>
+          </article>
+        </div>
+
+        <article class="card section-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="extracted_meds_title">Extracted Medications</h2>
+            <button type="button" class="btn btn-sm btn-outline" id="addMedRowBtn" data-i18n="btn_add_med_row">+ Add Medication Row</button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table editable-table" id="medicationsTable">
+              <thead>
+                <tr>
+                  <th data-i18n="col_medicine">Medicine</th>
+                  <th data-i18n="col_dose">Dose</th>
+                  <th data-i18n="col_timing">Timing</th>
+                  <th data-i18n="col_frequency">Frequency</th>
+                  <th data-i18n="col_duration">Duration</th>
+                  <th data-i18n="col_instructions">Instructions</th>
+                  <th data-i18n="col_actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="medicationsTableBody">
+                <tr>
+                  <td><input type="text" class="form-control med-input-name" placeholder="Medicine name"></td>
+                  <td><input type="text" class="form-control med-input-dose" placeholder="500mg"></td>
+                  <td><input type="text" class="form-control med-input-timing" placeholder="08:00, 20:00"></td>
+                  <td><input type="text" class="form-control med-input-frequency" placeholder="Twice daily"></td>
+                  <td><input type="text" class="form-control med-input-duration" placeholder="7 days"></td>
+                  <td><input type="text" class="form-control med-input-instructions" placeholder="After food"></td>
+                  <td><button type="button" class="btn btn-sm btn-danger remove-med-row-btn" aria-label="Remove row">&times;</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card section-card warning-signs-card">
+          <div class="section-card-header">
+            <h2 class="section-card-title" data-i18n="warning_signs_title">Warning Signs</h2>
+          </div>
+          <ul id="warningSigns" class="warning-signs-list">
+            <li class="warning-sign-item" data-i18n="warning_sign_default">Seek immediate medical attention if you experience severe chest pain, high fever, or shortness of breath.</li>
+          </ul>
+        </article>
+      </section>
+
+      <!-- Verification Section -->
+      <section id="verificationSection" class="card section-card verification-card">
+        <h2 class="section-card-title" data-i18n="verification_title">Verify Instructions</h2>
+        <div id="verificationChecklist" class="verification-checklist">
+          <label class="checkbox-item">
+            <input type="checkbox" class="med-verify-checkbox">
+            <span data-i18n="verify_item_placeholder">I confirm the medication instructions above are accurate</span>
+          </label>
+        </div>
+
+        <p class="verification-note" data-i18n="verification_note">
+          Verification confirms these are your doctor's actual instructions
+        </p>
+
+        <div class="verification-actions">
+          <button type="button" class="btn btn-primary btn-lg" id="verifyAllBtn" data-i18n="btn_verify_all">
+            Verify All &amp; Create Schedule
+          </button>
+          <a href="/patient.html" class="btn btn-outline" id="backToDashboardBottom" data-i18n="btn_back_dashboard">Back to Dashboard</a>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/js/translations.js"></script>
+  <script src="/js/app.js"></script>
+  <script src="/js/recovery.js"></script>
+</body>
+</html>
