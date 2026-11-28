@@ -474,7 +474,7 @@ router.get('/patients/:patientId/medications', authenticateToken, (req, res) => 
          JOIN medications m ON r.medication_id = m.id
          JOIN patients p ON r.patient_id = p.id
          JOIN users u ON p.user_id = u.id
-         WHERE r.patient_id = ? AND m.is_active = 1 AND date(r.scheduled_time) = date(?)
+         WHERE r.patient_id = ? AND m.is_active = 1 AND r.status != 'cancelled' AND date(r.scheduled_time) = date(?)
          ORDER BY datetime(r.scheduled_time) ASC`
       )
       .all(patientId, targetDate);

@@ -480,7 +480,15 @@ class LocalDatabaseHelper(context: Context) :
     fun getReminders(patientId: String): List<MedicationReminder> {
         val list = mutableListOf<MedicationReminder>()
         val c = readableDatabase.rawQuery(
-            "SELECT * FROM medication_reminders WHERE patient_id = ? ORDER BY scheduled_time ASC",
+            """
+            SELECT r.*
+            FROM medication_reminders r
+            LEFT JOIN medications m ON r.medication_id = m.id
+            WHERE r.patient_id = ?
+              AND r.status != 'cancelled'
+              AND (m.id IS NULL OR m.is_active = 1)
+            ORDER BY r.scheduled_time ASC
+            """.trimIndent(),
             arrayOf(patientId)
         )
         c.use {
@@ -987,8 +995,23 @@ class LocalDatabaseHelper(context: Context) :
         writableDatabase.update(
             "medication_reminders",
             ContentValues().apply { put("status", "cancelled") },
-            "medication_id = ? AND status IN ('pending', 'snoozed')",
+            "medication_id = ? AND status != 'cancelled'",
             arrayOf(medicationId.toString())
+        )
+    }
+
+    fun clearAllMedicationSchedules(patientId: String) {
+        writableDatabase.update(
+            "medications",
+            ContentValues().apply { put("is_active", 0) },
+            "patient_id = ? AND is_active = 1",
+            arrayOf(patientId)
+        )
+        writableDatabase.update(
+            "medication_reminders",
+            ContentValues().apply { put("status", "cancelled") },
+            "patient_id = ? AND status != 'cancelled'",
+            arrayOf(patientId)
         )
     }
 

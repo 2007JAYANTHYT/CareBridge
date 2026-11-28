@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhoneMissed
@@ -49,6 +50,8 @@ fun CaregiverDashboardScreen(
     onAddTablet: (String, ExtractedMedication) -> Unit,
     onUpdateMedCallLanguage: (Long, AppLanguage) -> Unit,
     onRemoveMedicine: (Long) -> Unit,
+    onClearPatientMedicines: (String) -> Unit,
+    onClearAllPatientMedicines: () -> Unit,
     onUploadPatientRx: (Uri?, String) -> Unit,
     onVerifyPatientPlan: (RecoveryPlan) -> Unit,
     onAcknowledgeEmergency: (Long) -> Unit,
@@ -58,6 +61,8 @@ fun CaregiverDashboardScreen(
     val s = Strings.forLang(uiState.language)
     var showLinkDialog by remember { mutableStateOf(false) }
     var addTabletForPatient by remember { mutableStateOf<CaregiverPatientLink?>(null) }
+    var confirmClearPatient by remember { mutableStateOf<CaregiverPatientLink?>(null) }
+    var confirmClearAllPatients by remember { mutableStateOf(false) }
     var uploadRxForPatientId by remember { mutableStateOf<String?>(null) }
     var showAllPatients by remember { mutableStateOf(true) }
     var resolvingEventId by remember { mutableStateOf<Long?>(null) }
@@ -78,6 +83,69 @@ fun CaregiverDashboardScreen(
         } else {
             listOfNotNull(selected ?: uiState.caregiverPatients.firstOrNull())
         }
+    }
+
+    val anyVisibleHasMeds = remember(patientsToDisplay, uiState.caregiverPatientDetails, uiState.selectedPatientSchedule, uiState.selectedPatientReminders) {
+        patientsToDisplay.any { link ->
+            if (!link.consentGranted) return@any false
+            val d = uiState.caregiverPatientDetails[link.patientId]
+            if (d != null) {
+                d.schedule.isNotEmpty() || d.reminders.isNotEmpty()
+            } else if (link.patientId == selected?.patientId) {
+                uiState.selectedPatientSchedule.isNotEmpty() || uiState.selectedPatientReminders.isNotEmpty()
+            } else {
+                false
+            }
+        }
+    }
+
+    confirmClearPatient?.let { target ->
+        val pname = target.patientName.ifBlank { target.patientEmail }
+        AlertDialog(
+            onDismissRequest = { confirmClearPatient = null },
+            title = { Text("Clear All Medicines?") },
+            text = { Text("Remove all active medicines and cancel pending reminders for $pname?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearPatient = null
+                        onClearPatientMedicines(target.patientId)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmergencyRed)
+                ) {
+                    Text("Clear All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearPatient = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (confirmClearAllPatients) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAllPatients = false },
+            title = { Text("Clear All Patients' Medicines?") },
+            text = { Text("Remove all active medicines and cancel pending reminders across all connected patients?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearAllPatients = false
+                        onClearAllPatientMedicines()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmergencyRed)
+                ) {
+                    Text("Clear All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAllPatients = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     LazyColumn(
@@ -128,6 +196,31 @@ fun CaregiverDashboardScreen(
                                         onSelectPatient(link)
                                     },
                                     label = { Text(link.patientName.ifBlank { link.patientEmail }) }
+                                )
+                            }
+                        }
+                        if (anyVisibleHasMeds) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val single = if (!showAllPatients) selected else patientsToDisplay.singleOrNull()
+                                    if (single != null) {
+                                        confirmClearPatient = single
+                                    } else {
+                                        confirmClearAllPatients = true
+                                    }
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = EmergencyRed),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, EmergencyRed),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (showAllPatients && patientsToDisplay.size > 1) "Clear All Patients' Medicines" else "Clear All Medicines",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -272,7 +365,24 @@ fun CaregiverDashboardScreen(
 
                 // Separate Medicine / Tablets List for THIS patient
                 item(key = "sched_hdr_${link.patientId}") {
-                    Text("$displayName — Tablets (${detail.schedule.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("$displayName — Tablets (${detail.schedule.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                        if (detail.schedule.isNotEmpty() || pReminders.isNotEmpty()) {
+                            TextButton(
+                                onClick = { confirmClearPatient = link },
+                                colors = ButtonDefaults.textButtonColors(contentColor = EmergencyRed),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Clear All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
                 if (detail.schedule.isEmpty()) {
                     item(key = "sched_empty_${link.patientId}") {

@@ -100,6 +100,8 @@ async function handleGetActiveCalls(req, res) {
          JOIN patients p ON mcl.patient_id = p.id
          JOIN users u ON p.user_id = u.id
          WHERE mcl.patient_id = ?
+           AND m.is_active = 1
+           AND r.status != 'cancelled'
            AND mcl.call_status IN ('initiated', 'ringing', 'answered')
            AND mcl.patient_response IS NULL
            AND datetime(mcl.started_at) >= datetime('now', '-10 minutes')

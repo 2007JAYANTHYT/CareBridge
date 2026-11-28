@@ -417,14 +417,23 @@ class CareBridgeRepository(context: Context) {
     suspend fun getReminders(user: UserProfile, patientId: String = user.id): List<MedicationReminder> =
         withContext(Dispatchers.IO) {
             if (isCloudMode && user.accessToken.isNotBlank()) {
-                val arr = supabase.getRest("medication_reminders?patient_id=eq.$patientId&order=scheduled_time.asc", user.accessToken)
-                (0 until arr.length()).map { i ->
+                val activeMedIds = runCatching {
+                    val mArr = supabase.getRest("medications?patient_id=eq.$patientId&is_active=eq.true&select=id", user.accessToken)
+                    (0 until mArr.length()).map { mArr.getJSONObject(it).optLong("id") }.toSet()
+                }.getOrNull()
+
+                val arr = supabase.getRest("medication_reminders?patient_id=eq.$patientId&status=neq.cancelled&order=scheduled_time.asc", user.accessToken)
+                (0 until arr.length()).mapNotNull { i ->
                     val o = arr.getJSONObject(i)
+                    val medId = o.optLong("medication_id")
+                    if (activeMedIds != null && medId > 0L && medId !in activeMedIds) {
+                        return@mapNotNull null
+                    }
                     val schedMs = parseIsoMillis(o.optString("scheduled_time"))
                     val winMs = parseIsoMillis(o.optString("reminder_window_end"), schedMs + 7200000L)
                     MedicationReminder(
                         id = o.optLong("id"),
-                        medicationId = o.optLong("medication_id"),
+                        medicationId = medId,
                         patientId = o.optString("patient_id"),
                         medicineName = o.optString("medicine_name"),
                         dose = o.optString("dose"),
@@ -1079,12 +1088,30 @@ class CareBridgeRepository(context: Context) {
                     user.accessToken
                 )
                 supabase.patchRest(
-                    "medication_reminders?medication_id=eq.$medicationId&status=in.(pending,snoozed)",
+                    "medication_reminders?medication_id=eq.$medicationId&status=neq.cancelled",
                     JSONObject().put("status", "cancelled"),
                     user.accessToken
                 )
             } else {
                 localDb.deactivateMedicationSchedule(medicationId)
+            }
+        }
+
+    suspend fun clearAllMedicationSchedules(user: UserProfile, patientId: String = user.id) =
+        withContext(Dispatchers.IO) {
+            if (isCloudMode && user.accessToken.isNotBlank()) {
+                supabase.patchRest(
+                    "medications?patient_id=eq.$patientId&is_active=eq.true",
+                    JSONObject().put("is_active", false),
+                    user.accessToken
+                )
+                supabase.patchRest(
+                    "medication_reminders?patient_id=eq.$patientId&status=neq.cancelled",
+                    JSONObject().put("status", "cancelled"),
+                    user.accessToken
+                )
+            } else {
+                localDb.clearAllMedicationSchedules(patientId)
             }
         }
 

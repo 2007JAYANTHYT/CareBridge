@@ -168,9 +168,23 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                 val user = _uiState.value.user
                 if (user != null && user.role == UserRole.PATIENT) {
                     if (tick % 5 == 0 && (tick > 0 || _uiState.value.reminders.isEmpty())) {
+                        val prevReminders = _uiState.value.reminders
                         runCatching { repo.getReminders(user) }.onSuccess { latest ->
+                            val latestIds = latest.map { it.id }.toSet()
+                            val removed = prevReminders.filter { it.id !in latestIds }
+                            if (removed.isNotEmpty()) {
+                                ReminderAlarmScheduler.cancelUpcomingAlarms(getApplication(), removed)
+                                removed.forEach { autoTriggeredReminderIds.remove(it.id) }
+                                val currentCallId = _uiState.value.activeCall?.reminder?.id
+                                if (currentCallId != null && removed.any { it.id == currentCallId }) {
+                                    endCallCleanup()
+                                }
+                            }
                             _uiState.update { it.copy(reminders = latest) }
                             ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), latest)
+                        }
+                        runCatching { repo.getMedicationSchedule(user) }.onSuccess { sched ->
+                            _uiState.update { it.copy(medicationSchedule = sched) }
                         }
                     }
                     if (_uiState.value.activeCall == null) {
@@ -665,6 +679,50 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun clearAllMedicines(targetPatientId: String? = null) {
+        val user = _uiState.value.user ?: return
+        val patientId = targetPatientId ?: user.id
+        viewModelScope.launch {
+            val existingReminders = if (patientId == user.id) {
+                _uiState.value.reminders
+            } else {
+                _uiState.value.caregiverPatientDetails[patientId]?.reminders ?: _uiState.value.selectedPatientReminders
+            }
+            ReminderAlarmScheduler.cancelUpcomingAlarms(getApplication(), existingReminders)
+            existingReminders.forEach { autoTriggeredReminderIds.remove(it.id) }
+            if (_uiState.value.activeCall?.reminder?.patientId == patientId) {
+                endCallCleanup()
+            }
+            runCatching { repo.clearAllMedicationSchedules(user, patientId) }
+                .onSuccess {
+                    refreshAll()
+                    _uiState.update { it.copy(statusMessage = "All scheduled medicines cleared") }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun clearAllLinkedPatientMedicines() {
+        val user = _uiState.value.user ?: return
+        val consented = _uiState.value.caregiverPatients.filter { it.consentGranted }
+        if (consented.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                consented.forEach { link ->
+                    val rems = _uiState.value.caregiverPatientDetails[link.patientId]?.reminders.orEmpty()
+                    ReminderAlarmScheduler.cancelUpcomingAlarms(getApplication(), rems)
+                    rems.forEach { autoTriggeredReminderIds.remove(it.id) }
+                    repo.clearAllMedicationSchedules(user, link.patientId)
+                }
+            }.onSuccess {
+                refreshAll()
+                _uiState.update { it.copy(statusMessage = "Cleared medicines for all linked patients") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(errorMessage = e.message) }
+            }
+        }
+    }
+
     fun addEmergencyContact(name: String, phone: String, relationship: String, priority: Int) {
         val user = _uiState.value.user ?: return
         if (name.isBlank() || phone.isBlank()) {
@@ -768,6 +826,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     // ── In-App AI Voice Call Controls ────────────────────────────────────
 
     fun startInAppCall(reminder: MedicationReminder? = null) {
+        if (_uiState.value.activeCall != null) return
         val user = _uiState.value.user ?: return
         val target = reminder
             ?: _uiState.value.reminders.firstOrNull { it.status == "pending" || it.status == "snoozed" }
@@ -828,8 +887,9 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun answerInAppCall() {
         val call = _uiState.value.activeCall ?: return
+        if (call.isAnswered) return
         ringTimeoutJob?.cancel()
-        ReminderAlarmScheduler.cancelCallNotification(getApplication(), call.reminder.id)
+        ReminderAlarmScheduler.cancelAllCallNotifications(getApplication())
         voiceManager.stopRingtone()
         _uiState.update {
             it.copy(
@@ -883,7 +943,9 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         voiceManager.startListening(
             language = lang,
             onStatus = { status ->
-                val stillListening = status.startsWith("Listening", ignoreCase = true)
+                val stillListening = status.startsWith("Listening", ignoreCase = true) ||
+                    status.startsWith("Hearing", ignoreCase = true) ||
+                    status.startsWith("Preparing", ignoreCase = true)
                 _uiState.update { s ->
                     s.activeCall?.let { ac ->
                         s.copy(activeCall = ac.copy(isAiSpeaking = false, isVoiceListening = stillListening, voiceStatus = status))
@@ -943,11 +1005,10 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     private fun endCallCleanup() {
         ringTimeoutJob?.cancel()
         ringTimeoutJob = null
-        _uiState.value.activeCall?.let {
-            ReminderAlarmScheduler.cancelCallNotification(getApplication(), it.reminder.id)
-        }
+        ReminderAlarmScheduler.cancelAllCallNotifications(getApplication())
         callTimerRunning = false
         voiceManager.stopRingtone()
+        voiceManager.stopSpeaking()
         voiceManager.stopListening()
         _uiState.update { it.copy(activeCall = null) }
     }

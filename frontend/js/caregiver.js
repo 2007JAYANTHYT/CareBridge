@@ -63,6 +63,21 @@ function setupCaregiverPatientLinking() {
     addTabletBtn.addEventListener('click', () => openAddTabletModal(selectedPatientId));
   }
 
+  const clearAllBtn = document.getElementById('clearAllMedsCaregiverBtn');
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', () => {
+      if (selectedPatientFilter === 'ALL') {
+        confirmAndClearMedicines({ scopeAll: true });
+      } else {
+        const patientObj = caregiverPatients.find(p => String(p.id) === String(selectedPatientId));
+        confirmAndClearMedicines({
+          patientId: selectedPatientId,
+          patientName: (patientObj && patientObj.name) || 'this patient'
+        });
+      }
+    });
+  }
+
   const callLangSelect = document.getElementById('caregiverPatientCallLangSelect');
   if (callLangSelect) {
     callLangSelect.addEventListener('change', async () => {
@@ -428,13 +443,36 @@ function renderPatientList(patients) {
   }
 }
 
+function confirmAndClearMedicines({ patientId = null, patientName = '', scopeAll = false } = {}) {
+  const title = scopeAll ? 'Clear All Patients\' Medicines?' : `Clear All Medicines for ${patientName || 'Patient'}?`;
+  const msg = scopeAll
+    ? 'This will remove all active medicines and cancel pending reminders across all connected patients.'
+    : `This will remove all active medicines and cancel pending reminders for ${escapeHtml(patientName || 'this patient')}.`;
+
+  showModal(title, `<p>${msg}</p>`, async () => {
+    try {
+      const url = scopeAll
+        ? '/api/medications/clear-all?scope=all_patients'
+        : `/api/medications/clear-all?patient_id=${encodeURIComponent(patientId)}`;
+      await apiCall(url, { method: 'DELETE' });
+      showToast('All scheduled medicines cleared', 'info');
+      await loadCaregiverDashboard();
+    } catch (err) {
+      showToast(err.message || t('error'), 'error');
+      return false;
+    }
+  });
+}
+
 function renderAllPatientSections() {
   const rulesContainer = document.getElementById('caregiverScheduleRules');
   const container = document.getElementById('caregiverMedList') || document.getElementById('medicationScheduleList');
+  const headerClearBtn = document.getElementById('clearAllMedsCaregiverBtn');
   if (!container) return;
 
   if (!caregiverPatients.length) {
     if (rulesContainer) rulesContainer.innerHTML = '';
+    if (headerClearBtn) headerClearBtn.classList.add('hidden');
     container.innerHTML = `<p class="empty-state">${escapeHtml(t('no_patient_meds'))}</p>`;
     return;
   }
@@ -444,6 +482,14 @@ function renderAllPatientSections() {
     : caregiverPatients;
 
   if (rulesContainer) rulesContainer.innerHTML = '';
+  const anyVisibleHasMeds = patientsToShow.some((p) => {
+    if (p.consentStatus !== 'granted') return false;
+    const d = caregiverPatientDetails[String(p.id)];
+    return d && ((d.activeMedications && d.activeMedications.length > 0) || (d.schedule && d.schedule.length > 0));
+  });
+  if (headerClearBtn) {
+    headerClearBtn.classList.toggle('hidden', !anyVisibleHasMeds);
+  }
 
   container.innerHTML = patientsToShow.map((p) => {
     const detail = caregiverPatientDetails[String(p.id)] || {
@@ -479,6 +525,7 @@ function renderAllPatientSections() {
                 <option value="kn" ${detail.callLanguage === 'kn' ? 'selected' : ''}>🗣️ ಕನ್ನಡ</option>
               </select>
               <button type="button" class="btn btn-primary btn-sm per-patient-add-med-btn" data-patient-id="${escapeHtml(p.id)}">+ Add Medicine</button>
+              ${(activeMeds.length || sched.length) ? `<button type="button" class="btn btn-outline-danger btn-sm per-patient-clear-meds-btn" data-patient-id="${escapeHtml(p.id)}" data-patient-name="${escapeHtml(p.name)}">🗑 Clear All</button>` : ''}
             </div>
           ` : ''}
         </div>
@@ -563,6 +610,15 @@ function renderAllPatientSections() {
 
   container.querySelectorAll('.per-patient-add-med-btn').forEach((btn) => {
     btn.addEventListener('click', () => openAddTabletModal(btn.dataset.patientId));
+  });
+
+  container.querySelectorAll('.per-patient-clear-meds-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      confirmAndClearMedicines({
+        patientId: btn.dataset.patientId,
+        patientName: btn.dataset.patientName || 'this patient'
+      });
+    });
   });
 
   container.querySelectorAll('.per-patient-call-lang').forEach((sel) => {

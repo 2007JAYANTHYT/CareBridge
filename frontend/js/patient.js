@@ -38,11 +38,22 @@ function initPatientDashboard() {
   }
 
   if (patientNotificationTimer) clearInterval(patientNotificationTimer);
-  patientNotificationTimer = setInterval(pollPatientNotifications, 20000);
+  patientNotificationTimer = setInterval(syncPatientDashboardSilently, 10000);
 
   window.addEventListener('languageChanged', () => {
     loadDashboard();
   });
+}
+
+let patientTodayMedsCount = 0;
+let patientRemindersCount = 0;
+let patientActiveMedsCount = 0;
+
+function updateClearAllPatientButton() {
+  const btn = document.getElementById('clearAllMedsPatientBtn');
+  if (!btn) return;
+  const hasAny = patientTodayMedsCount > 0 || patientRemindersCount > 0 || patientActiveMedsCount > 0;
+  btn.classList.toggle('hidden', !hasAny);
 }
 
 async function loadDashboard() {
@@ -82,19 +93,38 @@ async function loadDashboard() {
       }
     }
 
+    if (patientId) {
+      try {
+        const activeMedsRes = await apiCall(`/api/medications/${patientId}`);
+        patientActiveMedsCount = activeMedsRes && Array.isArray(activeMedsRes.medications)
+          ? activeMedsRes.medications.length
+          : 0;
+      } catch (_) {
+        patientActiveMedsCount = 0;
+      }
+    } else {
+      patientActiveMedsCount = 0;
+    }
+
     if (medsRes.status === 'fulfilled' && medsRes.value) {
       const meds = medsRes.value.schedule || medsRes.value.medications || [];
+      patientTodayMedsCount = meds.length;
       renderTodayMedications(meds, medsRes.value.summary);
     } else {
+      patientTodayMedsCount = 0;
       renderTodayMedications([]);
     }
 
     if (remindersRes.status === 'fulfilled' && remindersRes.value) {
       const reminders = remindersRes.value.reminders || [];
+      patientRemindersCount = reminders.length;
       renderUpcomingReminders(reminders);
     } else {
+      patientRemindersCount = 0;
       renderUpcomingReminders([]);
     }
+
+    updateClearAllPatientButton();
 
     if (historyRes.status === 'fulfilled' && historyRes.value) {
       const history = historyRes.value.history || historyRes.value.logs || [];
@@ -561,6 +591,32 @@ async function markNotificationRead(notifId, element) {
   }
 }
 
+async function syncPatientDashboardSilently() {
+  try {
+    const pid = (currentPatientProfile && (currentPatientProfile.id || currentPatientProfile._id)) || null;
+    const [medsRes, remindersRes, activeRes] = await Promise.allSettled([
+      apiCall('/api/medications/today'),
+      apiCall('/api/medications/reminders'),
+      pid ? apiCall(`/api/medications/${pid}`) : Promise.resolve(null),
+    ]);
+    if (medsRes.status === 'fulfilled' && medsRes.value) {
+      const meds = medsRes.value.schedule || medsRes.value.medications || [];
+      patientTodayMedsCount = meds.length;
+      renderTodayMedications(meds, medsRes.value.summary);
+    }
+    if (remindersRes.status === 'fulfilled' && remindersRes.value) {
+      const reminders = remindersRes.value.reminders || [];
+      patientRemindersCount = reminders.length;
+      renderUpcomingReminders(reminders);
+    }
+    if (activeRes.status === 'fulfilled' && activeRes.value && Array.isArray(activeRes.value.medications)) {
+      patientActiveMedsCount = activeRes.value.medications.length;
+    }
+    updateClearAllPatientButton();
+  } catch (_) {}
+  await pollPatientNotifications();
+}
+
 async function pollPatientNotifications() {
   try {
     const data = await apiCall('/api/caregiver/notifications/unread');
@@ -579,6 +635,26 @@ function setupPatientActions() {
   if (toggleHistBtn && histContent) {
     toggleHistBtn.addEventListener('click', () => {
       histContent.classList.toggle('hidden');
+    });
+  }
+
+  const clearAllBtn = document.getElementById('clearAllMedsPatientBtn');
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', () => {
+      showModal(
+        'Clear All Medicines?',
+        '<p>This will remove all active medicines from your schedule and cancel all pending/snoozed reminders.</p>',
+        async () => {
+          try {
+            await apiCall('/api/medications/clear-all', { method: 'DELETE' });
+            showToast('All medicines cleared from schedule', 'info');
+            await loadDashboard();
+          } catch (err) {
+            showToast(err.message || t('error'), 'error');
+            return false;
+          }
+        }
+      );
     });
   }
 

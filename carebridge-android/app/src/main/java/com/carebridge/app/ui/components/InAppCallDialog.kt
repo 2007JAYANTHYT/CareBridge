@@ -1,5 +1,9 @@
 package com.carebridge.app.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,12 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.AppLanguage
 import com.carebridge.app.ui.theme.*
@@ -40,6 +46,16 @@ fun InAppCallDialog(
     onDismissUnanswered: () -> Unit
 ) {
     val s = Strings.forLang(language)
+    val context = LocalContext.current
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onSpeakReply()
+    }
+    val requestSpeakWithPerm = {
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) onSpeakReply() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
     val pulseTransition = rememberInfiniteTransition(label = "call_pulse")
     val pulseScale by pulseTransition.animateFloat(
         initialValue = 1f,
@@ -203,7 +219,7 @@ fun InAppCallDialog(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     Button(
-                        onClick = onSpeakReply,
+                        onClick = requestSpeakWithPerm,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp),
@@ -229,6 +245,37 @@ fun InAppCallDialog(
                             color = MedicalBlue,
                             textAlign = TextAlign.Center
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onRespond("taken") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text("✓ ${s.taken}", fontSize = 11.sp, color = MedicalGreen, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { onRespond("remind_later") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text("10m", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { onRespond("not_taken") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text("✗ No", fontSize = 11.sp, color = EmergencyRed, fontWeight = FontWeight.SemiBold)
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))

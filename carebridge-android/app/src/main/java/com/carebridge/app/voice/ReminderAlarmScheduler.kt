@@ -23,6 +23,7 @@ object ReminderAlarmScheduler {
     const val EXTRA_REMINDER_ID = "extra_reminder_id"
     const val EXTRA_MEDICINE_NAME = "extra_medicine_name"
     const val EXTRA_DOSE = "extra_dose"
+    private val activeCallNotificationIds = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
 
     fun scheduleUpcomingAlarms(context: Context, reminders: List<MedicationReminder>) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -78,6 +79,25 @@ object ReminderAlarmScheduler {
                 }
             }
     }
+
+    fun cancelUpcomingAlarms(context: Context, reminders: List<MedicationReminder>) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        reminders.forEach { rem ->
+            val reqCode = ((rem.id and 0x7FFFFFFFL).toInt()).coerceAtLeast(100)
+            val intent = Intent(context, ReminderAlarmReceiver::class.java)
+            val pending = PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pending != null) {
+                alarmManager?.cancel(pending)
+                pending.cancel()
+            }
+            cancelCallNotification(context, rem.id)
+        }
+    }
     fun showIncomingCallNotification(
         context: Context,
         reminderId: Long,
@@ -128,14 +148,27 @@ object ReminderAlarmScheduler {
         }
 
         runCatching {
+            activeCallNotificationIds.add(reqCode)
             NotificationManagerCompat.from(context).notify(reqCode, notif)
         }
     }
 
     fun cancelCallNotification(context: Context, reminderId: Long) {
         val reqCode = ((reminderId and 0x7FFFFFFFL).toInt()).coerceAtLeast(101)
+        activeCallNotificationIds.remove(reqCode)
         runCatching {
             NotificationManagerCompat.from(context).cancel(reqCode)
+        }
+        VoiceAssistantManager.stopCallVibration(context)
+    }
+
+    fun cancelAllCallNotifications(context: Context) {
+        val mgr = NotificationManagerCompat.from(context)
+        val snapshot = synchronized(activeCallNotificationIds) {
+            activeCallNotificationIds.toList().also { activeCallNotificationIds.clear() }
+        }
+        snapshot.forEach { id ->
+            runCatching { mgr.cancel(id) }
         }
         VoiceAssistantManager.stopCallVibration(context)
     }

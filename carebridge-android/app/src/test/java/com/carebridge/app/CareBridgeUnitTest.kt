@@ -32,8 +32,13 @@ class CareBridgeUnitTest {
     fun voiceReplyMappingRecognizesAllFourResponses() {
         assertEquals("taken", VoiceAssistantManager.mapTranscriptToResponse("Yes I have taken my medicine"))
         assertEquals("taken", VoiceAssistantManager.mapTranscriptToResponse("Yeah I took it already"))
+        assertEquals("taken", VoiceAssistantManager.mapTranscriptToResponse("Haan le liya"))
+        assertEquals("taken", VoiceAssistantManager.mapTranscriptToResponse("Avunu teesukunna"))
+        assertEquals("taken", VoiceAssistantManager.mapTranscriptToResponse("Houdu tegondidini"))
         assertEquals("not_taken", VoiceAssistantManager.mapTranscriptToResponse("No not yet"))
+        assertEquals("not_taken", VoiceAssistantManager.mapTranscriptToResponse("Nahi liya abhi"))
         assertEquals("remind_later", VoiceAssistantManager.mapTranscriptToResponse("Remind me later please"))
+        assertEquals("remind_later", VoiceAssistantManager.mapTranscriptToResponse("Baad mein yaad dilana"))
         assertEquals("problem", VoiceAssistantManager.mapTranscriptToResponse("I am feeling dizzy with stomach pain"))
     }
 

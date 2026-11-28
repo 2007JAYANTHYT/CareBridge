@@ -174,6 +174,7 @@ function handleGetReminders(req, res) {
          FROM medication_reminders r
          JOIN medications m ON r.medication_id = m.id
          WHERE r.patient_id = ?
+           AND m.is_active = 1
            AND r.status = 'pending'
            AND datetime(r.scheduled_time) >= datetime('now', '-2 hours')
          ORDER BY datetime(r.scheduled_time) ASC
@@ -213,6 +214,8 @@ function handleGetTodaySchedule(req, res) {
          FROM medication_reminders r
          JOIN medications m ON r.medication_id = m.id
          WHERE r.patient_id = ?
+           AND m.is_active = 1
+           AND r.status != 'cancelled'
            AND datetime(r.scheduled_time) >= datetime(?)
            AND datetime(r.scheduled_time) < datetime(?)
          ORDER BY datetime(r.scheduled_time) ASC`
@@ -768,6 +771,84 @@ router.patch('/:id/call-language', authenticateToken, (req, res) => {
 });
 
 /**
+ * DELETE /api/medications/clear-all
+ * Clear all active medicines and cancel pending/snoozed reminders for the target patient
+ * (or all active consented patients for a Guardian when scope=all_patients).
+ */
+router.delete('/clear-all', authenticateToken, (req, res) => {
+  try {
+    const scopeAll = (req.query.scope || (req.body && req.body.scope)) === 'all_patients';
+    const rawPatientId = req.query.patient_id || (req.body && req.body.patient_id);
+
+    const clearForPatients = (ids) => {
+      let medsCleared = 0;
+      let remindersCancelled = 0;
+      const tx = db.transaction(() => {
+        for (const pid of ids) {
+          const mRes = db
+            .prepare('UPDATE medications SET is_active = 0 WHERE patient_id = ? AND is_active = 1')
+            .run(pid);
+          const rRes = db
+            .prepare("UPDATE medication_reminders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE patient_id = ? AND status != 'cancelled'")
+            .run(pid);
+          medsCleared += Number(mRes.changes || 0);
+          remindersCancelled += Number(rRes.changes || 0);
+        }
+      });
+      tx();
+      return { medsCleared, remindersCancelled };
+    };
+
+    if (req.user.role === 'caregiver') {
+      const cg = db.prepare('SELECT id FROM caregivers WHERE user_id = ?').get(req.user.id);
+      if (!cg) return res.status(403).json({ error: 'Caregiver profile required' });
+
+      let targetPatientIds = [];
+      if (scopeAll && !rawPatientId) {
+        const rows = db
+          .prepare("SELECT patient_id FROM caregiver_relationships WHERE caregiver_id = ? AND status = 'active'")
+          .all(cg.id);
+        targetPatientIds = rows.map((r) => r.patient_id);
+      } else {
+        const patientId = parseInt(rawPatientId, 10);
+        if (!patientId || Number.isNaN(patientId)) {
+          return res.status(400).json({ error: 'Valid patient_id is required' });
+        }
+        const rel = db
+          .prepare("SELECT status FROM caregiver_relationships WHERE caregiver_id = ? AND patient_id = ? AND status = 'active'")
+          .get(cg.id, patientId);
+        if (!rel) return res.status(403).json({ error: 'Active patient consent required' });
+        targetPatientIds = [patientId];
+      }
+
+      const { medsCleared, remindersCancelled } = clearForPatients(targetPatientIds);
+      return res.json({
+        message: 'All scheduled medicines cleared',
+        cleared_medications: medsCleared,
+        cancelled_reminders: remindersCancelled,
+      });
+    }
+
+    const patientId = resolvePatientId(req, rawPatientId);
+    if (!patientId) return res.status(400).json({ error: 'Patient profile not found' });
+    const ownPatientId = resolvePatientId({ user: req.user }, null);
+    if (ownPatientId && patientId !== ownPatientId) {
+      return res.status(403).json({ error: 'Cannot clear another patient schedule' });
+    }
+
+    const { medsCleared, remindersCancelled } = clearForPatients([patientId]);
+    return res.json({
+      message: 'All scheduled medicines cleared',
+      cleared_medications: medsCleared,
+      cancelled_reminders: remindersCancelled,
+    });
+  } catch (err) {
+    console.error('Clear all medications error:', err);
+    return res.status(500).json({ error: 'Failed to clear all medicines' });
+  }
+});
+
+/**
  * DELETE /api/medications/:id
  * Stop/remove a medicine from the patient's active schedule and cancel pending reminders.
  */
@@ -786,7 +867,7 @@ router.delete('/:id', authenticateToken, (req, res) => {
     }
 
     db.prepare('UPDATE medications SET is_active = 0 WHERE id = ?').run(medId);
-    db.prepare("UPDATE medication_reminders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE medication_id = ? AND status IN ('pending', 'snoozed')").run(medId);
+    db.prepare("UPDATE medication_reminders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE medication_id = ? AND status != 'cancelled'").run(medId);
 
     return res.json({ message: 'Medicine removed from schedule' });
   } catch (err) {

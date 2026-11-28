@@ -116,9 +116,12 @@
         </section>
 
         <section id="todayMedsSection" class="card section-card">
-          <div class="section-card-header">
+          <div class="section-card-header" style="flex-wrap:wrap; gap:8px;">
             <h2 class="section-card-title" data-i18n="todays_meds_title">Today's Medications</h2>
-            <span class="section-meta" id="todayMedsCount"></span>
+            <div class="flex gap-1" style="align-items:center;">
+              <span class="section-meta" id="todayMedsCount"></span>
+              <button type="button" class="btn btn-outline-danger btn-sm hidden" id="clearAllMedsPatientBtn">🗑 Clear All</button>
+            </div>
           </div>
 
           <div id="todayMedsList" class="medications-list">

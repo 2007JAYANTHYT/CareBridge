@@ -32,6 +32,7 @@ fun PatientDashboardScreen(
     uiState: CareBridgeUiState,
     onTriggerAiCall: (MedicationReminder?) -> Unit,
     onRespondMed: (MedicationReminder, String) -> Unit,
+    onClearAllMedicines: () -> Unit,
     onAddContact: (String, String, String, Int) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onGrantConsent: (String, Boolean) -> Unit,
@@ -42,6 +43,7 @@ fun PatientDashboardScreen(
     val user = uiState.user ?: return
     val context = androidx.compose.ui.platform.LocalContext.current
     var showAddContactDialog by remember { mutableStateOf(false) }
+    var showClearMedsConfirm by remember { mutableStateOf(false) }
     var caregiverEmailInput by remember { mutableStateOf("") }
     var codeCopiedBanner by remember { mutableStateOf(false) }
 
@@ -49,6 +51,30 @@ fun PatientDashboardScreen(
     val taken = uiState.reminders.count { it.status == "completed" }
     val pending = uiState.reminders.count { it.status == "pending" || it.status == "snoozed" || it.status == "calling" }
     val missed = uiState.reminders.count { it.status == "missed" }
+
+    if (showClearMedsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearMedsConfirm = false },
+            title = { Text("Clear All Medicines?") },
+            text = { Text("This will remove all active medicines and cancel pending/snoozed dose reminders.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearMedsConfirm = false
+                        onClearAllMedicines()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmergencyRed)
+                ) {
+                    Text("Clear All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearMedsConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -121,7 +147,23 @@ fun PatientDashboardScreen(
 
         // Today's Medications Section
         item {
-            Text(s.todaysMeds, style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.todaysMeds, style = MaterialTheme.typography.titleMedium)
+                if (uiState.medicationSchedule.isNotEmpty() || uiState.reminders.isNotEmpty()) {
+                    TextButton(
+                        onClick = { showClearMedsConfirm = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = EmergencyRed)
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Clear All", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
 
         if (uiState.reminders.isEmpty()) {

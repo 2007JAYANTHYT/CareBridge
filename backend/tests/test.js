@@ -610,6 +610,72 @@ async function testCodeConnectionAndGuardianAddTablet() {
     const cgAlertsRes = await request('GET', '/api/caregiver/alerts', null, caregiverToken);
     assert.ok(cgAlertsRes.body.alerts.some((a) => a.type === 'medication_missed' && String(a.message).includes('not lifted')));
     pass('12-hour schedule, call notifications, and Guardian missed-call tracking work end-to-end');
+
+    // Guardian Clear All Medicines + Patient Clear All Medicines
+    const extraMedRes = await request('POST', '/api/medications', {
+      patient_id: patientId,
+      medicine_name: 'Pantoprazole 40mg',
+      dose: '1 tablet',
+      timing: '08:00 AM',
+      frequency: 'Daily',
+      duration_days: 3,
+      start_date: dueLocalDate,
+      tz_offset_minutes: tzOffset,
+      call_language: 'en',
+    }, guardianToken);
+    assert.strictEqual(extraMedRes.status, 201);
+
+    const cgClearRes = await request('DELETE', `/api/medications/clear-all?patient_id=${patientId}`, null, guardianToken);
+    assert.strictEqual(cgClearRes.status, 200);
+    assert.ok(cgClearRes.body.cleared_medications >= 1);
+
+    const cgAfterClear = await request('GET', `/api/caregiver/patients/${patientId}/medications`, null, guardianToken);
+    assert.strictEqual(cgAfterClear.body.active_medications.length, 0);
+    assert.strictEqual(cgAfterClear.body.schedule.length, 0);
+
+    const patAddRes = await request('POST', '/api/medications', {
+      medicine_name: 'Zincovit',
+      dose: '1 tablet',
+      timing: '09:00 PM',
+      frequency: 'Daily',
+      duration_days: 2,
+      start_date: dueLocalDate,
+      tz_offset_minutes: tzOffset,
+    }, patientToken);
+    assert.strictEqual(patAddRes.status, 201);
+
+    const patClearRes = await request('DELETE', '/api/medications/clear-all', null, patientToken);
+    assert.strictEqual(patClearRes.status, 200);
+    assert.ok(patClearRes.body.cleared_medications >= 1);
+
+    const patAfterClear = await request('GET', `/api/medications/${patientId}`, null, patientToken);
+    assert.strictEqual(patAfterClear.body.medications.length, 0);
+    const patTodayAfterClear = await request('GET', `/api/medications/today?tz_offset_minutes=${tzOffset}`, null, patientToken);
+    assert.strictEqual(patTodayAfterClear.body.schedule.length, 0);
+    pass('Clear All Medicines works for both Patient and Guardian');
+
+    // Guardian deletes a single medicine -> Patient schedule, today's reminders & active calls remove it
+    const gSingleMed = await request('POST', '/api/medications', {
+      patient_id: patientId,
+      medicine_name: 'Paracetamol 650mg',
+      dose: '1 tablet',
+      timing: due12h,
+      frequency: 'Daily',
+      duration_days: 1,
+      start_date: dueLocalDate,
+      tz_offset_minutes: tzOffset,
+    }, guardianToken);
+    assert.strictEqual(gSingleMed.status, 201);
+    const singleMedId = gSingleMed.body.medication.id;
+    const delSingleRes = await request('DELETE', `/api/medications/${singleMedId}`, null, guardianToken);
+    assert.strictEqual(delSingleRes.status, 200);
+    const patSingleSched = await request('GET', `/api/medications/${patientId}`, null, patientToken);
+    assert.strictEqual(patSingleSched.body.medications.some((m) => m.id === singleMedId), false);
+    const patSingleToday = await request('GET', `/api/medications/today?tz_offset_minutes=${tzOffset}`, null, patientToken);
+    assert.strictEqual(patSingleToday.body.schedule.some((r) => r.medication_id === singleMedId), false);
+    const patSingleActive = await request('GET', `/api/calls/active/${patientId}`, null, patientToken);
+    assert.strictEqual(patSingleActive.body.medication_calls.some((c) => c.medication_id === singleMedId), false);
+    pass('Guardian deleting a single medicine removes it from Patient schedule and calls');
   } catch (err) {
     fail('Connection code & guardian add tablet', err.message);
   }

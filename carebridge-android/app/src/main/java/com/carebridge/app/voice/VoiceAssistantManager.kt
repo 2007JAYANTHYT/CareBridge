@@ -1,7 +1,9 @@
 package com.carebridge.app.voice
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -23,6 +25,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import androidx.core.content.ContextCompat
 import com.carebridge.app.R
 import com.carebridge.app.model.AppLanguage
 import java.util.Locale
@@ -51,7 +54,12 @@ class VoiceAssistantManager(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ringingRunnable: Runnable? = null
     private var vibrationKeepAliveRunnable: Runnable? = null
+    private var listenStartRunnable: Runnable? = null
+    @Volatile
     private var isRinging = false
+    @Volatile
+    private var ringtoneGeneration = 0L
+    private val ringtoneLock = Any()
     private var speechRecognizer: SpeechRecognizer? = null
 
     init {
@@ -98,14 +106,18 @@ class VoiceAssistantManager(context: Context) {
     }
 
     fun startRingtone() {
-        stopRingtone()
-        isRinging = true
+        val gen: Long
+        synchronized(ringtoneLock) {
+            stopRingtoneLocked()
+            isRinging = true
+            gen = ++ringtoneGeneration
+        }
         startCallVibration(appContext, repeat = true)
 
         // Watchdog re-engages vibration cleanly until stopRingtone() is called on pickup/dismiss
         val vibLoop = object : Runnable {
             override fun run() {
-                if (!isRinging) return
+                if (!isRinging || ringtoneGeneration != gen) return
                 startCallVibration(appContext, repeat = true)
                 mainHandler.postDelayed(this, 3200L)
             }
@@ -146,6 +158,7 @@ class VoiceAssistantManager(context: Context) {
         }.getOrNull()
 
         val startedMedia = listOfNotNull(customTuneUri, fallbackRingUri).any { uri ->
+            if (!isRinging || ringtoneGeneration != gen) return@any true
             runCatching {
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
@@ -158,20 +171,27 @@ class VoiceAssistantManager(context: Context) {
                     isLooping = true
                     setVolume(1.0f, 1.0f)
                     prepare()
-                    start()
                 }
-                ringtonePlayer = mp
+                synchronized(ringtoneLock) {
+                    if (!isRinging || ringtoneGeneration != gen) {
+                        runCatching { mp.reset() }
+                        runCatching { mp.release() }
+                        return@any true
+                    }
+                    mp.start()
+                    ringtonePlayer = mp
+                }
                 true
             }.getOrDefault(false)
         }
 
-        if (!startedMedia) {
+        if (!startedMedia && isRinging && ringtoneGeneration == gen) {
             runCatching {
                 toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 100)
             }
             val runnable = object : Runnable {
                 override fun run() {
-                    if (!isRinging) return
+                    if (!isRinging || ringtoneGeneration != gen) return
                     runCatching {
                         toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1100)
                     }
@@ -184,24 +204,34 @@ class VoiceAssistantManager(context: Context) {
     }
 
     fun stopRingtone() {
+        synchronized(ringtoneLock) {
+            stopRingtoneLocked()
+        }
+    }
+
+    private fun stopRingtoneLocked() {
         isRinging = false
+        ringtoneGeneration++
         vibrationKeepAliveRunnable?.let { mainHandler.removeCallbacks(it) }
         vibrationKeepAliveRunnable = null
         ringingRunnable?.let { mainHandler.removeCallbacks(it) }
         ringingRunnable = null
         stopCallVibration(appContext)
-        runCatching {
-            ringtonePlayer?.stop()
-        }
-        runCatching {
-            ringtonePlayer?.release()
-        }
+        val mp = ringtonePlayer
         ringtonePlayer = null
-        runCatching {
-            toneGenerator?.stopTone()
-            toneGenerator?.release()
+        if (mp != null) {
+            runCatching { mp.setVolume(0f, 0f) }
+            runCatching { if (mp.isPlaying) mp.pause() }
+            runCatching { mp.stop() }
+            runCatching { mp.reset() }
+            runCatching { mp.release() }
         }
+        val tg = toneGenerator
         toneGenerator = null
+        if (tg != null) {
+            runCatching { tg.stopTone() }
+            runCatching { tg.release() }
+        }
         runCatching {
             val am = audioManager
             if (am != null) {
@@ -325,14 +355,26 @@ class VoiceAssistantManager(context: Context) {
         onStatus: (String) -> Unit,
         onMappedResponse: (String) -> Unit
     ) {
+        stopRingtone()
         stopSpeaking()
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onStatus("Voice recognition unavailable on this device.")
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            onStatus("Microphone permission needed. Allow Mic in Settings or tap a quick button below.")
             return
         }
-        mainHandler.post {
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            onStatus("Voice recognition unavailable on this device. Tap a quick reply below.")
+            return
+        }
+        listenStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        onStatus("Preparing microphone...")
+
+        fun launchRecognizer(targetBcp47: String, triedEnglishFallback: Boolean) {
             runCatching {
-                speechRecognizer?.destroy()
+                runCatching {
+                    speechRecognizer?.cancel()
+                    speechRecognizer?.destroy()
+                }
+                speechRecognizer = null
                 val rec = SpeechRecognizer.createSpeechRecognizer(appContext)
                 speechRecognizer = rec
                 rec.setRecognitionListener(object : RecognitionListener {
@@ -340,41 +382,90 @@ class VoiceAssistantManager(context: Context) {
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEndOfSpeech() {
+                        onStatus("Processing voice reply...")
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                        if (partial.isNotBlank()) {
+                            onStatus("Hearing: \"$partial\"")
+                        }
+                    }
+
                     override fun onEvent(eventType: Int, params: Bundle?) {}
+
                     override fun onError(error: Int) {
-                        onStatus("Did not catch that clearly. Tap Speak and reply.")
+                        val langError = error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                            error == 12 || error == 13
+                        if (langError && !triedEnglishFallback && targetBcp47 != AppLanguage.EN.bcp47) {
+                            launchRecognizer(AppLanguage.EN.bcp47, true)
+                            return
+                        }
+                        if ((error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) && !triedEnglishFallback) {
+                            mainHandler.postDelayed({ launchRecognizer(targetBcp47, true) }, 300L)
+                            return
+                        }
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission needed. Enable Mic or tap below."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network needed for voice recognition. Tap Speak or use buttons below."
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch clearly. Tap Speak Reply or choose a button below."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Tap Speak Reply when ready."
+                            else -> "Voice capture paused. Tap Speak Reply or choose below."
+                        }
+                        onStatus(msg)
                     }
 
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        val combined = matches.joinToString(" ").lowercase()
-                        val mapped = mapTranscriptToResponse(combined)
-                        if (mapped != null) {
-                            onMappedResponse(mapped)
+                        val directMatch = matches.firstNotNullOfOrNull { mapTranscriptToResponse(it) }
+                            ?: mapTranscriptToResponse(matches.joinToString(" "))
+                        if (directMatch != null) {
+                            onMappedResponse(directMatch)
                         } else {
-                            onStatus("Heard \"$combined\" — please say Yes / Taken, Not yet, Remind later, or Problem.")
+                            val heard = matches.firstOrNull().orEmpty()
+                            onStatus(
+                                if (heard.isNotBlank()) "Heard \"$heard\" — say Yes/Taken, Not yet, Remind later, or Problem."
+                                else "Did not catch speech. Tap Speak Reply or choose below."
+                            )
                         }
                     }
                 })
 
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.bcp47)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetBcp47)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, targetBcp47)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 }
                 rec.startListening(intent)
             }.onFailure {
-                onStatus("Microphone unavailable. Check mic permission and tap Speak.")
+                onStatus("Microphone unavailable. Check mic permission or tap a button below.")
             }
         }
+
+        // Wait briefly after TTS/ringtone teardown so AudioFlinger releases focus cleanly before mic opens
+        val r = Runnable { launchRecognizer(language.bcp47, false) }
+        listenStartRunnable = r
+        mainHandler.postDelayed(r, 220L)
     }
 
     fun stopListening() {
+        listenStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        listenStartRunnable = null
         mainHandler.post {
             runCatching {
-                speechRecognizer?.stopListening()
+                speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
             }
             speechRecognizer = null
@@ -475,10 +566,10 @@ class VoiceAssistantManager(context: Context) {
         fun mapTranscriptToResponse(transcript: String): String? {
             val s = transcript.lowercase()
             return when {
-                Regex("(\\b4\\b|problem|pain|issue|trouble|help|sick|nausea|dizzy|stomach|vomit|సమస్య|నొప్పి|समस्या|दर्द|ಸಮಸ್ಯೆ|ನೋವು)").containsMatchIn(s) -> "problem"
-                Regex("(\\b3\\b|remind|later|ten|10|snooze|after some|in a bit|తర్వాత|बाद|ನಂತರ)").containsMatchIn(s) -> "remind_later"
-                Regex("(\\b2\\b|not taken|not yet|haven't|have not|\\bno\\b|nope|didn't|missed|లేదు|లేదండి|नहीं|ಇಲ್ಲ)").containsMatchIn(s) -> "not_taken"
-                Regex("(\\b1\\b|taken|yes|yeah|yup|took|had it|done|finished|already|i did|అవును|తీసుకున్నాను|हाँ|ले ली|ली|ಹೌದು|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ)").containsMatchIn(s) -> "taken"
+                Regex("(\\b4\\b|problem|pain|issue|trouble|help|sick|nausea|dizzy|stomach|vomit|side effect|సమస్య|నొప్పి|samasya|noppi|समस्या|दर्द|dikkat|ಸಮಸ್ಯೆ|ನೋವು|samasye)").containsMatchIn(s) -> "problem"
+                Regex("(\\b3\\b|remind|later|ten|10|snooze|after some|in a bit|తర్వాత|tarvata|taruvata|बाद|baad mein|baad me|ನಂತರ|nantara)").containsMatchIn(s) -> "remind_later"
+                Regex("(\\b2\\b|not taken|not yet|haven't|have not|\\bno\\b|nope|didn't|did not|missed|లేదు|లేదండి|ledu|ledhu|kaledu|नहीं|nahi|nahin|ಇಲ್ಲ|illa)").containsMatchIn(s) -> "not_taken"
+                Regex("(\\b1\\b|taken|yes|yeah|yup|yep|okay|\\bok\\b|took|had it|done|finished|completed|already|i did|అవును|తీసుకున్నాను|vesukunna|teesukunna|avunu|हाँ|ले ली|ली|haan|haa|hanji|le li|le liya|kha liya|ಹೌದು|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ|houdu|hawdu|tegondidini)").containsMatchIn(s) -> "taken"
                 else -> null
             }
         }

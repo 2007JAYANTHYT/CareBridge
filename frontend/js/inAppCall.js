@@ -11,6 +11,11 @@ let callElapsedSeconds = 0;
 let ringtoneInterval = null;
 let vibrationInterval = null;
 let callerTuneAudio = null;
+let activeRingtoneNodes = [];
+let isRingingActive = false;
+let ringAudioSessionId = 0;
+let activeCallNotification = null;
+let listenStartTimer = null;
 let audioCtx = null;
 let activeRecognition = null;
 let ringtoneMuted = false;
@@ -164,6 +169,12 @@ function openInAppMedicationCallUI(call) {
           Speak naturally: “Yes, I took it”, “Not yet”, “Remind in 10 minutes”, or “I have a problem”.
         </p>
 
+        <div class="inapp-audio-tools" style="justify-content:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-success" id="inAppQuickTakenBtn">✓ Taken</button>
+          <button type="button" class="btn btn-sm btn-outline" id="inAppQuickLaterBtn">⏱ 10m</button>
+          <button type="button" class="btn btn-sm btn-outline-danger" id="inAppQuickNotTakenBtn">✗ Not Yet</button>
+        </div>
+
         <button type="button" class="btn btn-ghost btn-sm mt-2" id="inAppHangupBtn">
           📵 ${escapeHtml(t('endCallNoReply'))}
         </button>
@@ -175,6 +186,10 @@ function openInAppMedicationCallUI(call) {
   startRingtone();
 
   // Mirror incoming in-app call to browser/OS Notifications & refresh bell feed
+  if (activeCallNotification) {
+    try { activeCallNotification.close(); } catch (_) {}
+    activeCallNotification = null;
+  }
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
       const n = new Notification(`MediVox Voice Call: ${medName}`, {
@@ -188,6 +203,7 @@ function openInAppMedicationCallUI(call) {
         try { window.focus(); } catch (_) {}
         n.close();
       };
+      activeCallNotification = n;
     } catch (_) {}
   }
 
@@ -206,11 +222,15 @@ function openInAppMedicationCallUI(call) {
     speakCallPrompt(call, () => listenForVoiceReply(call));
   });
   document.getElementById('inAppSpeakReplyBtn').addEventListener('click', () => listenForVoiceReply(call));
+  document.getElementById('inAppQuickTakenBtn').addEventListener('click', () => submitInAppCallResponse('taken'));
+  document.getElementById('inAppQuickLaterBtn').addEventListener('click', () => submitInAppCallResponse('remind_later'));
+  document.getElementById('inAppQuickNotTakenBtn').addEventListener('click', () => submitInAppCallResponse('not_taken'));
   document.getElementById('inAppHangupBtn').addEventListener('click', () => finishInAppAsUnanswered());
 }
 
 async function answerInAppMedicationCall() {
-  if (!activeInAppCall) return;
+  if (!activeInAppCall || activeInAppCall.__answered) return;
+  activeInAppCall.__answered = true;
   if (window.__inAppRingTimeout) {
     clearTimeout(window.__inAppRingTimeout);
     window.__inAppRingTimeout = null;
@@ -379,6 +399,8 @@ function stopCallVibration() {
 
 function startRingtone() {
   stopRingtone();
+  isRingingActive = true;
+  const sessionId = ++ringAudioSessionId;
 
   // Continuous vibration loop that runs independently until the call is lifted or closed
   triggerCallVibration();
@@ -386,6 +408,7 @@ function startRingtone() {
   if (ringtoneMuted) return;
 
   const playMelodyChime = () => {
+    if (!isRingingActive || sessionId !== ringAudioSessionId) return;
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) return;
@@ -407,6 +430,7 @@ function startRingtone() {
         [1.59, 0.85, 1046.50, 0.48],
       ];
       sequence.forEach(([offset, dur, freq, peak]) => {
+        if (!isRingingActive || sessionId !== ringAudioSessionId) return;
         const osc = audioCtx.createOscillator();
         const harmonic = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
@@ -427,6 +451,7 @@ function startRingtone() {
         hGain.connect(gain);
         gain.connect(audioCtx.destination);
 
+        activeRingtoneNodes.push({ osc, harmonic, gain });
         osc.start(now + offset);
         harmonic.start(now + offset);
         osc.stop(now + offset + dur + 0.02);
@@ -437,37 +462,57 @@ function startRingtone() {
     }
   };
 
-  try {
-    callerTuneAudio = new Audio('/assets/medivox-caller-tune.wav');
-    callerTuneAudio.loop = true;
-    callerTuneAudio.volume = 1.0;
-    const playPromise = callerTuneAudio.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        callerTuneAudio = null;
-        playMelodyChime();
-        ringtoneInterval = setInterval(playMelodyChime, 3000);
-      });
-    }
-  } catch (_) {
+  const fallbackToWebAudio = () => {
+    if (!isRingingActive || sessionId !== ringAudioSessionId) return;
     callerTuneAudio = null;
+    if (ringtoneInterval) return;
     playMelodyChime();
     ringtoneInterval = setInterval(playMelodyChime, 3000);
+  };
+
+  try {
+    const audioEl = new Audio('/assets/medivox-caller-tune.wav');
+    audioEl.loop = true;
+    audioEl.volume = 1.0;
+    audioEl.addEventListener('error', fallbackToWebAudio, { once: true });
+    callerTuneAudio = audioEl;
+    const playPromise = audioEl.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(fallbackToWebAudio);
+    }
+  } catch (_) {
+    fallbackToWebAudio();
   }
 }
 
 function stopRingtone() {
+  isRingingActive = false;
+  ringAudioSessionId += 1;
   stopCallVibration();
   if (ringtoneInterval) {
     clearInterval(ringtoneInterval);
     ringtoneInterval = null;
   }
+  if (activeRingtoneNodes.length) {
+    activeRingtoneNodes.forEach(({ osc, harmonic, gain }) => {
+      try { osc.stop(); } catch (_) {}
+      try { harmonic.stop(); } catch (_) {}
+      try { gain.disconnect(); } catch (_) {}
+    });
+    activeRingtoneNodes = [];
+  }
   if (callerTuneAudio) {
     try {
       callerTuneAudio.pause();
       callerTuneAudio.currentTime = 0;
+      callerTuneAudio.removeAttribute('src');
+      callerTuneAudio.load();
     } catch (_) {}
     callerTuneAudio = null;
+  }
+  if (activeCallNotification) {
+    try { activeCallNotification.close(); } catch (_) {}
+    activeCallNotification = null;
   }
 }
 
@@ -579,11 +624,14 @@ function speakText(text, bcp47 = 'en-IN', onEnded = null) {
     }
 
     let fired = false;
+    let safetyTimer = null;
     const finish = () => {
       if (fired) return;
       fired = true;
+      if (safetyTimer) clearTimeout(safetyTimer);
       if (typeof onEnded === 'function') onEnded();
     };
+    safetyTimer = setTimeout(finish, 14000);
     utterance.onend = finish;
     utterance.onerror = finish;
 
@@ -593,89 +641,150 @@ function speakText(text, bcp47 = 'en-IN', onEnded = null) {
   }
 }
 
-function listenForVoiceReply(call) {
+function listenForVoiceReply(call, opts = {}) {
+  const { retryCount = 0, forceLang = null } = opts;
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const statusEl = document.getElementById('inAppVoiceStatus');
   const speakBtn = document.getElementById('inAppSpeakReplyBtn');
-  // Stop TTS immediately so the microphone never picks up the AI voice
+  // Stop ringtone & TTS immediately so the microphone cleanly captures only user voice
+  stopRingtone();
   try {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   } catch (_) {}
+  if (listenStartTimer) {
+    clearTimeout(listenStartTimer);
+    listenStartTimer = null;
+  }
 
   if (!SpeechRec) {
     if (statusEl) {
-      statusEl.textContent = 'Voice input unavailable in this browser. Please allow microphone access in Chrome.';
+      statusEl.textContent = 'Voice input unavailable in this browser. Tap a quick reply below.';
       statusEl.classList.remove('hidden');
     }
     return;
   }
 
-  try {
-    if (activeRecognition) {
-      activeRecognition.abort();
-    }
-    const recognition = new SpeechRec();
-    activeRecognition = recognition;
-    recognition.lang = (call && call.script_data && call.script_data.bcp47) || 'en-IN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 3;
-
-    if (statusEl) {
-      statusEl.textContent = t('listeningVoice') || 'Listening to your voice...';
-      statusEl.classList.remove('hidden');
-    }
-    if (speakBtn) {
-      speakBtn.textContent = '🎤 Listening... Speak Now';
-    }
-
-    recognition.onresult = (event) => {
-      const transcript = Array.from(event.results[0])
-        .map((r) => r.transcript.toLowerCase())
-        .join(' ');
-
-      if (statusEl) {
-        statusEl.textContent = `Heard: "${transcript}"`;
-      }
-
-      const mapped = mapVoiceTranscriptToResponse(transcript);
-      if (mapped) {
-        submitInAppCallResponse(mapped);
-      } else if (statusEl) {
-        statusEl.textContent = `Heard "${transcript}" — tap Speak and say "Yes I took it", "Not yet", "Remind later", or "Problem".`;
-      }
-      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
-    };
-
-    recognition.onerror = () => {
-      if (statusEl) {
-        statusEl.textContent = 'Could not hear clearly. Tap Speak and reply naturally.';
-      }
-      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
-    };
-
-    recognition.onend = () => {
-      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
-    };
-
-    recognition.start();
-  } catch (err) {
-    if (statusEl) {
-      statusEl.textContent = 'Could not start microphone. Check browser mic permissions and tap Speak.';
-      statusEl.classList.remove('hidden');
-    }
+  if (statusEl) {
+    statusEl.textContent = 'Preparing microphone...';
+    statusEl.classList.remove('hidden');
   }
+
+  listenStartTimer = setTimeout(() => {
+    if (!activeInAppCall) return;
+    try {
+      if (activeRecognition) {
+        try { activeRecognition.abort(); } catch (_) {}
+        activeRecognition = null;
+      }
+      const recognition = new SpeechRec();
+      activeRecognition = recognition;
+      const targetLang = forceLang || (call && call.script_data && call.script_data.bcp47) || 'en-IN';
+      recognition.lang = targetLang;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 5;
+
+      if (statusEl) {
+        statusEl.textContent = t('listeningVoice') || 'Listening to your voice... Speak now.';
+      }
+      if (speakBtn) {
+        speakBtn.textContent = '🎤 Listening... Speak Now';
+      }
+
+      let gotFinal = false;
+
+      recognition.onresult = (event) => {
+        let interimText = '';
+        let finalTexts = [];
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          if (res.isFinal) {
+            gotFinal = true;
+            for (let a = 0; a < res.length; a++) {
+              finalTexts.push(res[a].transcript.trim());
+            }
+          } else if (res[0]) {
+            interimText += ` ${res[0].transcript.trim()}`;
+          }
+        }
+
+        if (!gotFinal && interimText.trim()) {
+          if (statusEl) statusEl.textContent = `Hearing: "${interimText.trim()}"`;
+          return;
+        }
+
+        if (gotFinal && finalTexts.length) {
+          let mapped = null;
+          for (const alt of finalTexts) {
+            mapped = mapVoiceTranscriptToResponse(alt);
+            if (mapped) break;
+          }
+          if (!mapped) {
+            mapped = mapVoiceTranscriptToResponse(finalTexts.join(' '));
+          }
+          const displayHeard = finalTexts[0];
+          if (statusEl) statusEl.textContent = `Heard: "${displayHeard}"`;
+          if (mapped) {
+            submitInAppCallResponse(mapped);
+          } else if (statusEl) {
+            statusEl.textContent = `Heard "${displayHeard}" — say Yes/Taken, Not yet, Remind later, or Problem, or tap below.`;
+          }
+          if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (!activeInAppCall) return;
+        const errCode = (event && event.error) || '';
+        if (errCode === 'aborted') return;
+        if (errCode === 'language-not-supported' && !forceLang && targetLang !== 'en-IN') {
+          listenForVoiceReply(call, { retryCount, forceLang: 'en-IN' });
+          return;
+        }
+        if (errCode === 'no-speech' && retryCount < 1) {
+          listenForVoiceReply(call, { retryCount: retryCount + 1, forceLang });
+          return;
+        }
+        if (statusEl) {
+          if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+            statusEl.textContent = 'Microphone blocked. Allow mic access in browser settings or tap below.';
+          } else if (errCode === 'network') {
+            statusEl.textContent = 'Speech service requires internet. Tap a quick reply below.';
+          } else {
+            statusEl.textContent = 'Could not hear clearly. Tap Speak Reply or choose a quick button below.';
+          }
+        }
+        if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
+      };
+
+      recognition.onend = () => {
+        if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
+      };
+
+      recognition.start();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = 'Could not start microphone. Check browser mic permissions or tap below.';
+        statusEl.classList.remove('hidden');
+      }
+      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
+    }
+  }, 220);
 }
 
 function mapVoiceTranscriptToResponse(text) {
   const s = String(text || '').toLowerCase();
-  if (/(\b4\b|problem|pain|issue|sick|nausea|dizzy|stomach|trouble|help|సమస్య|समस्या|ಸಮಸ್ಯೆ)/.test(s)) return 'problem';
-  if (/(\b3\b|remind|later|ten|10|snooze|after some|in a bit|తర్వాత|बाद|ನಂತರ)/.test(s)) return 'remind_later';
-  if (/(\b2\b|not taken|not yet|haven't|have not|\bno\b|nope|did not|didn't|missed|లేదు|नहीं|ಇಲ್ಲ)/.test(s)) return 'not_taken';
-  if (/(\b1\b|taken|yes|yeah|yup|took|had it|done|finished|already|confirm|అవును|తీసుకున్నాను|हाँ|ले ली|ली|ಹೌದು|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ)/.test(s)) return 'taken';
+  if (/(\b4\b|problem|pain|issue|sick|nausea|dizzy|stomach|trouble|help|side effect|సమస్య|నొప్పి|samasya|noppi|समस्या|दर्द|dikkat|ಸಮಸ್ಯೆ|ನೋವು|samasye)/.test(s)) return 'problem';
+  if (/(\b3\b|remind|later|ten|10|snooze|after some|in a bit|తర్వాత|tarvata|taruvata|बाद|baad mein|baad me|ನಂತರ|nantara)/.test(s)) return 'remind_later';
+  if (/(\b2\b|not taken|not yet|haven't|have not|\bno\b|nope|did not|didn't|missed|లేదు|లేదండి|ledu|ledhu|kaledu|नहीं|nahi|nahin|ಇಲ್ಲ|illa)/.test(s)) return 'not_taken';
+  if (/(\b1\b|taken|yes|yeah|yup|yep|okay|\bok\b|took|had it|done|finished|completed|already|confirm|అవును|తీసుకున్నాను|vesukunna|teesukunna|avunu|हाँ|ले ली|ली|haan|haa|hanji|le li|le liya|kha liya|ಹೌದು|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ|houdu|hawdu|tegondidini)/.test(s)) return 'taken';
   return null;
 }
 
 function stopSpeechAndRecognition() {
+  if (listenStartTimer) {
+    clearTimeout(listenStartTimer);
+    listenStartTimer = null;
+  }
   try {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   } catch (_) {}
