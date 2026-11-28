@@ -495,15 +495,18 @@ class SupabaseApi {
                 patchRest("profiles?id=eq.$userId", JSONObject().put("connection_code", resolvedCode), token)
             }
         }
+        val safeBlood = if (profile.isNull("blood_group")) "O+" else profile.optString("blood_group", "O+").ifBlank { "O+" }
+        val safeAllergies = if (profile.isNull("allergies")) "None" else profile.optString("allergies", "None").ifBlank { "None" }
+        val safePhone = if (profile.isNull("phone")) resolvedPhone else profile.optString("phone", resolvedPhone)
         return UserProfile(
             id = userId,
             email = profile.optString("email", resolvedEmail).ifBlank { resolvedEmail },
             name = profile.optString("name", resolvedName).ifBlank { resolvedName },
-            phone = profile.optString("phone", resolvedPhone),
+            phone = safePhone,
             role = finalRole,
             preferredLanguage = AppLanguage.from(profile.optString("preferred_language", resolvedLanguage.code)),
-            bloodGroup = profile.optString("blood_group", "O+"),
-            allergies = profile.optString("allergies", "None"),
+            bloodGroup = safeBlood,
+            allergies = safeAllergies,
             connectionCode = resolvedCode,
             accessToken = token,
             refreshToken = refreshToken,
@@ -536,11 +539,12 @@ class SupabaseApi {
     }
 
     suspend fun postRest(table: String, payload: JSONObject, token: String): JSONArray = withContext(Dispatchers.IO) {
+        val preferHeader = if (table.startsWith("notifications")) "return=minimal" else "return=representation"
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/$table")
             .addHeader("apikey", anonKey())
             .addHeader("Authorization", "Bearer $token")
-            .addHeader("Prefer", "return=representation")
+            .addHeader("Prefer", preferHeader)
             .post(payload.toString().toRequestBody(jsonMedia))
             .build()
 

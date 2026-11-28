@@ -763,9 +763,9 @@ class CareBridgeRepository(context: Context) {
                         patientId = pId,
                         patientName = p.optString("name", "Patient"),
                         patientEmail = p.optString("email"),
-                        patientPhone = p.optString("phone"),
-                        bloodGroup = p.optString("blood_group", "O+"),
-                        allergies = p.optString("allergies", "None"),
+                        patientPhone = if (p.isNull("phone")) "" else p.optString("phone"),
+                        bloodGroup = if (p.isNull("blood_group")) "O+" else p.optString("blood_group", "O+").ifBlank { "O+" },
+                        allergies = if (p.isNull("allergies")) "None" else p.optString("allergies", "None").ifBlank { "None" },
                         caregiverId = user.id,
                         relationship = o.optString("relationship", "Guardian"),
                         status = o.optString("status"),
@@ -888,9 +888,9 @@ class CareBridgeRepository(context: Context) {
                 patientId = pId,
                 patientName = p.optString("name", "Patient"),
                 patientEmail = p.optString("email"),
-                patientPhone = p.optString("phone"),
-                bloodGroup = p.optString("blood_group", "O+"),
-                allergies = p.optString("allergies", "None"),
+                patientPhone = if (p.isNull("phone")) "" else p.optString("phone"),
+                bloodGroup = if (p.isNull("blood_group")) "O+" else p.optString("blood_group", "O+").ifBlank { "O+" },
+                allergies = if (p.isNull("allergies")) "None" else p.optString("allergies", "None").ifBlank { "None" },
                 caregiverId = user.id,
                 relationship = relLabel,
                 status = "active",
@@ -1129,20 +1129,25 @@ class CareBridgeRepository(context: Context) {
         relatedEventId: Long? = null
     ) {
         if (isCloudMode && user.accessToken.isNotBlank()) {
-            val links = supabase.getRest("caregiver_relationships?patient_id=eq.$patientId&status=eq.active", user.accessToken)
-            for (i in 0 until links.length()) {
-                val cgId = links.getJSONObject(i).optString("caregiver_id")
-                supabase.postRest(
-                    "notifications",
-                    JSONObject().apply {
-                        put("user_id", cgId)
-                        put("type", type)
-                        put("title", title)
-                        put("message", message)
-                        if (relatedEventId != null) put("related_event_id", relatedEventId)
-                    },
-                    user.accessToken
-                )
+            runCatching {
+                val links = supabase.getRest("caregiver_relationships?patient_id=eq.$patientId&status=eq.active", user.accessToken)
+                for (i in 0 until links.length()) {
+                    val cgId = links.getJSONObject(i).optString("caregiver_id")
+                    if (cgId.isBlank()) continue
+                    runCatching {
+                        supabase.postRest(
+                            "notifications",
+                            JSONObject().apply {
+                                put("user_id", cgId)
+                                put("type", type)
+                                put("title", title)
+                                put("message", message)
+                                if (relatedEventId != null) put("related_event_id", relatedEventId)
+                            },
+                            user.accessToken
+                        )
+                    }
+                }
             }
         } else {
             val caregivers = localDb.getCaregiversForPatient(patientId).filter { it.consentGranted }
