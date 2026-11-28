@@ -440,6 +440,38 @@ class LocalDatabaseHelper(context: Context) :
         return created
     }
 
+    fun getDuePendingReminders(nowMillis: Long = System.currentTimeMillis()): List<MedicationReminder> {
+        val list = mutableListOf<MedicationReminder>()
+        val c = readableDatabase.rawQuery(
+            "SELECT * FROM medication_reminders WHERE status = 'pending' AND scheduled_time <= ? AND window_end >= ? ORDER BY scheduled_time ASC",
+            arrayOf(nowMillis.toString(), nowMillis.toString())
+        )
+        c.use {
+            while (it.moveToNext()) {
+                val langCol = it.getColumnIndex("call_language")
+                val langVal = if (langCol >= 0) it.getString(langCol) ?: "en" else "en"
+                list.add(
+                    MedicationReminder(
+                        id = it.getLong(it.getColumnIndexOrThrow("id")),
+                        medicationId = it.getLong(it.getColumnIndexOrThrow("medication_id")),
+                        patientId = it.getString(it.getColumnIndexOrThrow("patient_id")),
+                        medicineName = it.getString(it.getColumnIndexOrThrow("medicine_name")),
+                        dose = it.getString(it.getColumnIndexOrThrow("dose")),
+                        specialInstructions = it.getString(it.getColumnIndexOrThrow("special_instructions")) ?: "",
+                        callLanguage = langVal,
+                        scheduledTimeMillis = it.getLong(it.getColumnIndexOrThrow("scheduled_time")),
+                        windowEndMillis = it.getLong(it.getColumnIndexOrThrow("window_end")),
+                        status = it.getString(it.getColumnIndexOrThrow("status")),
+                        retryCount = it.getInt(it.getColumnIndexOrThrow("retry_count")),
+                        maxRetries = it.getInt(it.getColumnIndexOrThrow("max_retries")),
+                        patientResponse = it.getString(it.getColumnIndexOrThrow("patient_response"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
     fun getReminders(patientId: String): List<MedicationReminder> {
         val list = mutableListOf<MedicationReminder>()
         val c = readableDatabase.rawQuery(

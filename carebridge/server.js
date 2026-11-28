@@ -192,8 +192,17 @@ app.use((err, req, res, next) => {
 
 // Start server and background reminder scheduler when executed directly
 if (require.main === module) {
-  const server = app.listen(PORT, () => {
+  const os = require('os');
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`MediVox server running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+    const ifaces = os.networkInterfaces();
+    for (const addrs of Object.values(ifaces)) {
+      for (const addr of addrs || []) {
+        if (addr.family === 'IPv4' && !addr.internal) {
+          console.log(`  Phone/LAN URL: http://${addr.address}:${PORT}/login.html`);
+        }
+      }
+    }
     if (reminderService && typeof reminderService.startReminderScheduler === 'function') {
       reminderService.startReminderScheduler();
     }

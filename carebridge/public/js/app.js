@@ -345,3 +345,9 @@ window.escapeHtml = escapeHtml;
 window.toggleNotificationPanel = toggleNotificationPanel;
 window.checkNotifications = checkNotifications;
 window.updateNotificationBadge = updateNotificationBadge;
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

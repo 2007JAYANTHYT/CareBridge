@@ -25,11 +25,7 @@ class ReminderWorker(
 
     override suspend fun doWork(): Result {
         val db = LocalDatabaseHelper(appContext)
-        val now = System.currentTimeMillis()
-        val reminders = db.getReminders("demo-patient-1")
-        val due = reminders.filter {
-            it.status == "pending" && it.scheduledTimeMillis <= now && it.windowEndMillis >= now
-        }
+        val due = db.getDuePendingReminders(System.currentTimeMillis())
 
         if (due.isNotEmpty() && hasNotificationPermission()) {
             val first = due.first()

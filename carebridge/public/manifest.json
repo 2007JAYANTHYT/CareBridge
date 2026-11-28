@@ -1,0 +1,18 @@
+{
+  "name": "MediVox — Recovery & Voice Care",
+  "short_name": "MediVox",
+  "description": "Multilingual medication voice reminders, guardian medicine management, and Emergency SOS",
+  "start_url": "/login.html",
+  "display": "standalone",
+  "background_color": "#f3f8f7",
+  "theme_color": "#0f766e",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

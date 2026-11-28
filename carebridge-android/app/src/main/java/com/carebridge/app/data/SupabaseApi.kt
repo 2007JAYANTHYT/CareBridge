@@ -471,9 +471,18 @@ class SupabaseApi {
 
         client.newCall(req).execute().use { resp ->
             val txt = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("Supabase GET error ${resp.code}: $txt")
+            if (!resp.isSuccessful) throw IllegalStateException(formatRestError("GET", resp.code, txt))
             JSONArray(txt.ifBlank { "[]" })
         }
+    }
+
+    private fun formatRestError(method: String, code: Int, body: String): String {
+        if (code == 404 && (body.contains("PGRST205") || body.contains("Could not find the table"))) {
+            return "Supabase database tables are not created yet. Open Supabase SQL Editor and run carebridge-android/supabase/schema.sql once."
+        }
+        val parsedMsg = runCatching { JSONObject(body).optString("message") }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        return "Supabase $method error $code: ${parsedMsg ?: body}"
     }
 
     suspend fun postRest(table: String, payload: JSONObject, token: String): JSONArray = withContext(Dispatchers.IO) {
@@ -487,7 +496,7 @@ class SupabaseApi {
 
         client.newCall(req).execute().use { resp ->
             val txt = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("Supabase POST error ${resp.code}: $txt")
+            if (!resp.isSuccessful) throw IllegalStateException(formatRestError("POST", resp.code, txt))
             if (txt.trim().startsWith("[")) JSONArray(txt) else JSONArray()
         }
     }
@@ -503,7 +512,7 @@ class SupabaseApi {
 
         client.newCall(req).execute().use { resp ->
             val txt = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("Supabase POST batch error ${resp.code}: $txt")
+            if (!resp.isSuccessful) throw IllegalStateException(formatRestError("POST", resp.code, txt))
             if (txt.trim().startsWith("[")) JSONArray(txt) else JSONArray()
         }
     }
