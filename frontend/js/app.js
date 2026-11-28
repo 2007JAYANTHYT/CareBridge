@@ -143,7 +143,11 @@ function initApp() {
   });
 }
 
-const API_BASE = '';
+const API_BASE = (
+  window.MEDIVOX_API_BASE ||
+  (typeof localStorage !== 'undefined' && localStorage.getItem('medivox_api_base')) ||
+  ''
+).replace(/\/+$/, '');
 
 function getAuthHeaders() {
   const token = localStorage.getItem('token');
@@ -271,11 +275,35 @@ function closeModal() {
   }
 }
 
+function pushBrowserNotificationForAlert(item) {
+  if (!item || item.is_read) return;
+  if (!window.__medivoxNotifiedAlertIds) window.__medivoxNotifiedAlertIds = new Set();
+  const key = String(item.id || `${item.type}_${item.title}`);
+  if (window.__medivoxNotifiedAlertIds.has(key)) return;
+  window.__medivoxNotifiedAlertIds.add(key);
+
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(item.title || 'MediVox Alert', {
+        body: item.message || '',
+        icon: '/icon.svg',
+        tag: `medivox-alert-${key}`,
+        vibrate: [800, 200, 800],
+      });
+      n.onclick = () => {
+        try { window.focus(); } catch (_) {}
+        n.close();
+      };
+    } catch (_) {}
+  }
+}
+
 async function checkNotifications() {
   try {
     const data = await apiCall('/api/caregiver/notifications/unread');
     if (data && Array.isArray(data.notifications)) {
       updateNotificationBadge(data.notifications.length);
+      data.notifications.forEach((n) => pushBrowserNotificationForAlert(n));
       if (typeof window.renderNotifications === 'function') {
         window.renderNotifications(data.notifications);
       }
@@ -306,9 +334,75 @@ function toggleNotificationPanel() {
   }
 }
 
+function openProfileModal() {
+  const user = getUserData();
+  if (!user) return;
+  const currentName = user.name || user.fullName || '';
+  const codeBlock = user.connection_code
+    ? `<div class="form-group">
+         <label class="form-label">Guardian Connection Code</label>
+         <input type="text" class="form-control" value="${escapeHtml(user.connection_code)}" readonly />
+       </div>`
+    : '';
+  const html = `
+    <div class="form-group">
+      <label class="form-label" for="profileNameInput">Full Name</label>
+      <input type="text" id="profileNameInput" class="form-control" value="${escapeHtml(currentName)}" placeholder="Enter your name" required />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="profileEmailReadonly">Email</label>
+      <input type="email" id="profileEmailReadonly" class="form-control" value="${escapeHtml(user.email || '')}" readonly />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="profileRoleReadonly">Account Role</label>
+      <input type="text" id="profileRoleReadonly" class="form-control" value="${escapeHtml(user.role === 'caregiver' ? 'Guardian / Family Caregiver' : 'Patient')}" readonly />
+    </div>
+    ${codeBlock}
+  `;
+
+  showModal('My Profile', html, async () => {
+    const newName = (document.getElementById('profileNameInput')?.value || '').trim();
+    if (!newName) {
+      showToast('Name cannot be empty', 'warning');
+      return false;
+    }
+    try {
+      showLoading();
+      const res = await apiCall('/api/auth/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ name: newName }),
+      });
+      const updatedUser = (res && res.user) || { ...user, name: newName };
+      localStorage.setItem('userData', JSON.stringify(updatedUser));
+      ['navUserName', 'welcomeName', 'patientName', 'caregiverName'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = updatedUser.name;
+      });
+      if (typeof window.loadDashboard === 'function') window.loadDashboard();
+      if (typeof window.loadCaregiverDashboard === 'function') window.loadCaregiverDashboard();
+      showToast('Profile name updated!', 'success');
+    } catch (err) {
+      showToast(err.message || t('error'), 'error');
+      return false;
+    } finally {
+      hideLoading();
+    }
+  });
+}
+
 function setupNavigation() {
   const logoutBtn = document.getElementById('logoutBtn');
   if (logoutBtn) logoutBtn.addEventListener('click', logout);
+
+  const profileMenuBtn = document.getElementById('profileMenuBtn');
+  if (profileMenuBtn) {
+    profileMenuBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      const menu = document.getElementById('userDropdownMenu');
+      if (menu) menu.classList.add('hidden');
+      openProfileModal();
+    });
+  }
 
   const user = getUserData();
   const userNameDisplay = document.getElementById('navUserName');

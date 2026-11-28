@@ -58,45 +58,47 @@ MediVox helps patients follow verified medical instructions, receive medication 
 ## 📁 Project Structure
 
 ```
-carebridge/
-├── public/                    # Frontend (served as static files)
+SAIT/
+├── frontend/                  # Segregated static Frontend & PWA
 │   ├── index.html             # Landing page
 │   ├── login.html             # Authentication
 │   ├── patient.html           # Patient dashboard
-│   ├── caregiver.html         # Caregiver dashboard
+│   ├── caregiver.html         # Guardian / Caregiver dashboard
 │   ├── recovery.html          # Recovery plan details
 │   ├── emergency.html         # Emergency SOS page
-│   ├── css/style.css          # Complete stylesheet
-│   └── js/                    # Frontend JavaScript
+│   ├── css/style.css          # Complete stylesheet (Light + Dark themes)
+│   └── js/                    # Frontend JavaScript modules
 │       ├── translations.js    # i18n (en, te, hi, kn)
-│       ├── app.js             # Core app logic
+│       ├── app.js             # Core app logic, theme, notifications & profile
 │       ├── auth.js            # Authentication
 │       ├── patient.js         # Patient dashboard
 │       ├── caregiver.js       # Caregiver dashboard
+│       ├── inAppCall.js       # In-app voice call engine (loud alarm audio & vibration)
 │       ├── medication.js      # Medication management
 │       ├── emergency.js       # Emergency SOS
 │       └── recovery.js        # Recovery plan handling
-├── routes/                    # Express API routes
-│   ├── auth.js                # Authentication endpoints
-│   ├── patients.js            # Patient management
-│   ├── medications.js         # Medication CRUD + reminders
-│   ├── emergency.js           # Emergency SOS endpoints
-│   ├── recovery.js            # Recovery plan upload/verify
-│   ├── calls.js               # Voice call management
-│   └── caregiver.js           # Caregiver dashboard APIs
-├── services/                  # Business logic services
-│   ├── aiService.js           # Gemini AI integration
-│   ├── callService.js         # Twilio voice calls
-│   ├── notificationService.js # Centralized notifications
-│   └── reminderService.js     # Medication reminder scheduler
-├── database/
-│   ├── schema.sql             # SQLite schema (14 tables)
-│   └── db.js                  # Database initialization
-├── tests/test.js              # Automated test suite
-├── server.js                  # Express server entry point
-├── package.json
-├── .env.example               # Environment variable template
-└── README.md
+└── backend/                   # Express API server & scheduler
+    ├── routes/                # Express API routes
+    │   ├── auth.js            # Authentication & profile endpoints
+    │   ├── patients.js        # Patient management
+    │   ├── medications.js     # Medication CRUD + reminders
+    │   ├── emergency.js       # Emergency SOS endpoints
+    │   ├── recovery.js        # Recovery plan upload/verify
+    │   ├── calls.js           # Voice call management
+    │   └── caregiver.js       # Caregiver dashboard APIs
+    ├── services/              # Business logic services
+    │   ├── aiService.js       # Gemini AI integration
+    │   ├── callService.js     # Twilio voice calls
+    │   ├── notificationService.js # Centralized notifications
+    │   └── reminderService.js # Medication reminder scheduler
+    ├── database/
+    │   ├── schema.sql         # SQLite schema
+    │   └── db.js              # Database initialization
+    ├── tests/test.js          # Automated test suite
+    ├── server.js              # Express server entry point
+    ├── package.json
+    ├── .env.example           # Environment variable template
+    └── README.md
 ```
 
 ---
@@ -110,8 +112,8 @@ carebridge/
 ### Installation
 
 ```bash
-# Clone or navigate to the project
-cd carebridge
+# Navigate to the backend service
+cd backend
 
 # Copy environment config
 cp .env.example .env

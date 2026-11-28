@@ -130,6 +130,50 @@ object ReminderAlarmScheduler {
             NotificationManagerCompat.from(context).cancel(reqCode)
         }
     }
+
+    fun showAlertNotification(
+        context: Context,
+        alertId: Long,
+        title: String,
+        message: String,
+        urgent: Boolean = true
+    ) {
+        val hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!hasNotifPerm) return
+
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val reqCode = 50_000 + ((alertId and 0x7FFFL).toInt())
+        val tapPending = PendingIntent.getActivity(
+            context,
+            reqCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val builder = NotificationCompat.Builder(context, CareBridgeApp.CHANNEL_EMERGENCY)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(tapPending)
+            .setSound(soundUri)
+            .setVibrate(VoiceAssistantManager.CALL_VIBRATION_TIMINGS)
+
+        if (urgent) {
+            VoiceAssistantManager.startCallVibration(context, repeat = false)
+        }
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(reqCode, builder.build())
+        }
+    }
 }
 
 class ReminderAlarmReceiver : BroadcastReceiver() {

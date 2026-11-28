@@ -104,6 +104,8 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     private var sosCancelled = false
     private var schedulerStarted = false
     private val autoTriggeredReminderIds = mutableSetOf<Long>()
+    private val notifiedAlertIds = mutableSetOf<Long>()
+    private var alertsSeeded = false
 
     init {
         val saved = repo.loadSavedSession()
@@ -134,6 +136,29 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun dispatchAlertNotifications(alerts: List<AppNotification>) {
+        val now = System.currentTimeMillis()
+        alerts.forEach { n ->
+            if (!n.isRead && n.id !in notifiedAlertIds) {
+                val isRecent = (now - n.createdAtMillis) <= 5 * 60_000L
+                if (alertsSeeded || isRecent) {
+                    val isUrgent = n.type.startsWith("emergency") ||
+                        n.type == "medication_missed" ||
+                        n.type == "medication_problem"
+                    ReminderAlarmScheduler.showAlertNotification(
+                        context = getApplication(),
+                        alertId = n.id,
+                        title = n.title,
+                        message = n.message,
+                        urgent = isUrgent
+                    )
+                }
+            }
+            notifiedAlertIds.add(n.id)
+        }
+        alertsSeeded = true
+    }
+
     private fun startScheduledReminderMonitor() {
         if (schedulerStarted) return
         schedulerStarted = true
@@ -159,6 +184,14 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                         if (due != null) {
                             autoTriggeredReminderIds.add(due.id)
                             startInAppCall(due)
+                        }
+                    }
+                    tick += 1
+                } else if (user != null && user.role == UserRole.CAREGIVER) {
+                    if (tick % 10 == 0 && tick > 0) {
+                        runCatching { repo.getNotifications(user) }.onSuccess { notifs ->
+                            _uiState.update { it.copy(notifications = notifs) }
+                            dispatchAlertNotifications(notifs)
                         }
                     }
                     tick += 1
@@ -441,7 +474,40 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         endCallCleanup()
         repo.clearSavedSession()
         autoTriggeredReminderIds.clear()
+        notifiedAlertIds.clear()
+        alertsSeeded = false
         _uiState.value = CareBridgeUiState(isCloudMode = repo.isCloudMode)
+    }
+
+    fun updateDisplayName(newName: String) {
+        val user = _uiState.value.user ?: return
+        val clean = newName.trim()
+        if (clean.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Name cannot be empty") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.updateUserName(user, clean) }
+                .onSuccess { updated ->
+                    _uiState.update {
+                        it.copy(
+                            user = updated,
+                            isLoading = false,
+                            statusMessage = "Profile name updated to ${updated.name}"
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Failed to update name"
+                        )
+                    }
+                }
+        }
     }
 
     fun refreshAll() {
@@ -468,6 +534,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                     val caregivers = caregiversDef.await()
 
                     ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), reminders)
+                    dispatchAlertNotifications(notifications)
 
                     _uiState.update {
                         it.copy(
@@ -488,6 +555,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                     val notificationsDef = async { runCatching { repo.getNotifications(user) }.getOrDefault(emptyList()) }
                     val patients = patientsDef.await()
                     val notifications = notificationsDef.await()
+                    dispatchAlertNotifications(notifications)
                     val currentSel = _uiState.value.selectedCaregiverPatient?.let { prev ->
                         patients.firstOrNull { it.patientId == prev.patientId }
                     } ?: patients.firstOrNull()

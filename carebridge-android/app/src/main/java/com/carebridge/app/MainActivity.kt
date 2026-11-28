@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val user = uiState.user!!
                     val s = Strings.forLang(uiState.language)
+                    var showProfileDialog by remember { mutableStateOf(false) }
 
                     Scaffold(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -189,6 +190,12 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 actions = {
+                                    IconButton(onClick = { showProfileDialog = true }) {
+                                        Icon(
+                                            imageVector = Icons.Default.AccountCircle,
+                                            contentDescription = "Profile & Name"
+                                        )
+                                    }
                                     IconButton(onClick = viewModel::toggleDarkMode) {
                                         Icon(
                                             imageVector = if (uiState.darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -273,6 +280,63 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                    }
+
+                    if (showProfileDialog) {
+                        var editedName by remember(user.id, user.name) { mutableStateOf(user.name) }
+                        AlertDialog(
+                            onDismissRequest = { showProfileDialog = false },
+                            title = { Text("My Profile") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = editedName,
+                                        onValueChange = { editedName = it },
+                                        label = { Text("Full Name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text("Email: ${user.email}", fontSize = 13.sp, color = TextSecondary)
+                                    Text(
+                                        "Role: ${if (user.role == UserRole.CAREGIVER) s.roleCaregiver else s.rolePatient}",
+                                        fontSize = 13.sp,
+                                        color = TextSecondary
+                                    )
+                                    if (user.role == UserRole.PATIENT) {
+                                        Text(
+                                            "Blood: ${user.bloodGroup} • Allergies: ${user.allergies}",
+                                            fontSize = 13.sp,
+                                            color = TextSecondary
+                                        )
+                                        if (user.connectionCode.isNotBlank()) {
+                                            Text(
+                                                "Guardian Connection Code: ${user.connectionCode}",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MedicalBlue
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        if (editedName.isNotBlank()) {
+                                            viewModel.updateDisplayName(editedName.trim())
+                                            showProfileDialog = false
+                                        }
+                                    }
+                                ) {
+                                    Text("Save Name")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showProfileDialog = false }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
                     }
                 }
 

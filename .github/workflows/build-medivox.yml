@@ -19,11 +19,11 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        working-directory: carebridge
+        working-directory: backend
         run: npm install --no-audit --no-fund
 
       - name: Run automated tests
-        working-directory: carebridge
+        working-directory: backend
         run: npm test
 
   android-apk:

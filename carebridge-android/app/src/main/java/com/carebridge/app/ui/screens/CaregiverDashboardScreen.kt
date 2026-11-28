@@ -136,45 +136,7 @@ fun CaregiverDashboardScreen(
             }
         }
 
-        // Centralized Alert Feed (Missed Call & SOS Notifications)
-        item(key = "cg_alerts_header") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MedicalBlue, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(s.alertsTitle, style = MaterialTheme.typography.titleMedium)
-            }
-        }
-
-        if (uiState.notifications.isEmpty()) {
-            item(key = "cg_no_alerts") { Text("No missed-call or SOS alerts.", color = TextSecondary) }
-        } else {
-            items(uiState.notifications.take(8), key = { "notif_${it.id}" }) { n ->
-                val isUrgent = n.type.startsWith("emergency") || n.type == "medication_problem" || n.type == "medication_missed"
-                ElevatedCard(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = if (isUrgent && !n.isRead) EmergencyRedLight else CardWhite
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(n.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            if (!n.isRead) StatusPill(if (n.type == "medication_missed") "MISSED" else "NEW", MedicalBlueLight, MedicalBlue)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(n.message, fontSize = 13.sp, color = TextPrimary)
-                        if (!n.isRead) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            TextButton(onClick = { onMarkNotificationRead(n.id) }) {
-                                Text("Mark Read")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Dedicated Separate Care & Tablets Section per Patient
+        // Dedicated Separate Care & Tablets Section per Patient (Shown on top, above SOS & Alerts)
         patientsToDisplay.forEach { link ->
             val detail = uiState.caregiverPatientDetails[link.patientId]
                 ?: if (link.patientId == selected?.patientId) {
@@ -308,89 +270,6 @@ fun CaregiverDashboardScreen(
                     }
                 }
 
-                if (pActiveEmergencies.isNotEmpty()) {
-                    items(pActiveEmergencies, key = { "em_${link.patientId}_${it.id}" }) { ev ->
-                        ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("SOS: $displayName", fontWeight = FontWeight.Bold, color = EmergencyRed)
-                                    StatusPill(ev.status.uppercase(), CardWhite, EmergencyRed)
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    if (ev.latitude != null && ev.longitude != null) {
-                                        "GPS: ${"%.4f".format(ev.latitude)}, ${"%.4f".format(ev.longitude)}"
-                                    } else {
-                                        s.locationUnavailable
-                                    },
-                                    fontSize = 12.sp
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                ev.callLogs.forEach { cl ->
-                                    val (bg, fg) = statusColors(cl.callStatus)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("📞 ${cl.contactName} (${cl.contactPhone})", fontSize = 12.sp)
-                                        StatusPill(cl.callStatus.uppercase(), bg, fg)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (ev.status == "active") {
-                                        Button(
-                                            onClick = { onAcknowledgeEmergency(ev.id) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = MedicalAmber),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(s.acknowledge)
-                                        }
-                                    }
-                                    Button(
-                                        onClick = { resolvingEventId = ev.id },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(s.resolve)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (pMissedCalls.isNotEmpty()) {
-                    item(key = "missed_hdr_${link.patientId}") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PhoneMissed, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("$displayName — Missed Calls (${pMissedCalls.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = EmergencyRed)
-                        }
-                    }
-                    items(pMissedCalls.take(5), key = { "missed_${link.patientId}_${it.id}" }) { callLog ->
-                        val callTime = remember(callLog.timestampMillis) {
-                            java.text.SimpleDateFormat("hh:mm a, MMM dd", java.util.Locale.getDefault())
-                                .format(java.util.Date(callLog.timestampMillis))
-                        }
-                        ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(callLog.medicineName.ifBlank { "Medication Voice Call" }, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                    Text("Ring at $callTime • Call not lifted", fontSize = 12.sp, color = TextSecondary)
-                                }
-                                StatusPill("MISSED CALL", CardWhite, EmergencyRed)
-                            }
-                        }
-                    }
-                }
-
                 // Separate Medicine / Tablets List for THIS patient
                 item(key = "sched_hdr_${link.patientId}") {
                     Text("$displayName — Tablets (${detail.schedule.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
@@ -476,6 +355,128 @@ fun CaregiverDashboardScreen(
                                     )
                                 }
                                 StatusPill(rem.status.uppercase(), bg, fg)
+                            }
+                        }
+                    }
+                }
+
+                // Missed Calls & SOS Alerts below User Details & Tablets
+                if (pMissedCalls.isNotEmpty()) {
+                    item(key = "missed_hdr_${link.patientId}") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PhoneMissed, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("$displayName — Missed Calls (${pMissedCalls.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = EmergencyRed)
+                        }
+                    }
+                    items(pMissedCalls.take(5), key = { "missed_${link.patientId}_${it.id}" }) { callLog ->
+                        val callTime = remember(callLog.timestampMillis) {
+                            java.text.SimpleDateFormat("hh:mm a, MMM dd", java.util.Locale.getDefault())
+                                .format(java.util.Date(callLog.timestampMillis))
+                        }
+                        ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(callLog.medicineName.ifBlank { "Medication Voice Call" }, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    Text("Ring at $callTime • Call not lifted", fontSize = 12.sp, color = TextSecondary)
+                                }
+                                StatusPill("MISSED CALL", CardWhite, EmergencyRed)
+                            }
+                        }
+                    }
+                }
+
+                if (pActiveEmergencies.isNotEmpty()) {
+                    items(pActiveEmergencies, key = { "em_${link.patientId}_${it.id}" }) { ev ->
+                        ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("SOS: $displayName", fontWeight = FontWeight.Bold, color = EmergencyRed)
+                                    StatusPill(ev.status.uppercase(), CardWhite, EmergencyRed)
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    if (ev.latitude != null && ev.longitude != null) {
+                                        "GPS: ${"%.4f".format(ev.latitude)}, ${"%.4f".format(ev.longitude)}"
+                                    } else {
+                                        s.locationUnavailable
+                                    },
+                                    fontSize = 12.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                ev.callLogs.forEach { cl ->
+                                    val (bg, fg) = statusColors(cl.callStatus)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("📞 ${cl.contactName} (${cl.contactPhone})", fontSize = 12.sp)
+                                        StatusPill(cl.callStatus.uppercase(), bg, fg)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (ev.status == "active") {
+                                        Button(
+                                            onClick = { onAcknowledgeEmergency(ev.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = MedicalAmber),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(s.acknowledge)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { resolvingEventId = ev.id },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(s.resolve)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Centralized Alert Feed (Shown below User Details & Tablets)
+        item(key = "cg_alerts_header") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MedicalBlue, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(s.alertsTitle, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+
+        if (uiState.notifications.isEmpty()) {
+            item(key = "cg_no_alerts") { Text("No missed-call or SOS alerts.", color = TextSecondary) }
+        } else {
+            items(uiState.notifications.take(8), key = { "notif_${it.id}" }) { n ->
+                val isUrgent = n.type.startsWith("emergency") || n.type == "medication_problem" || n.type == "medication_missed"
+                ElevatedCard(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = if (isUrgent && !n.isRead) EmergencyRedLight else CardWhite
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(n.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            if (!n.isRead) StatusPill(if (n.type == "medication_missed") "MISSED" else "NEW", MedicalBlueLight, MedicalBlue)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(n.message, fontSize = 13.sp, color = TextPrimary)
+                        if (!n.isRead) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(onClick = { onMarkNotificationRead(n.id) }) {
+                                Text("Mark Read")
                             }
                         }
                     }

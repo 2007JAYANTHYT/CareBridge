@@ -2,7 +2,7 @@ services:
   - type: web
     name: medivox-web
     runtime: node
-    rootDir: carebridge
+    rootDir: backend
     plan: free
     buildCommand: npm install --omit=dev --no-audit --no-fund
     startCommand: node server.js

@@ -1,10 +1,10 @@
 # Node / Web App
 node_modules/
 .env
-carebridge/database/*.db
-carebridge/database/*.db-wal
-carebridge/database/*.db-shm
-carebridge/uploads/
+backend/database/*.db
+backend/database/*.db-wal
+backend/database/*.db-shm
+backend/uploads/
 *.log
 
 # Android Studio / Gradle

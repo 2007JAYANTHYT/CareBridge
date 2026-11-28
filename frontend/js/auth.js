@@ -46,8 +46,9 @@ function setupGoogleAuth() {
 
       try {
         setButtonLoading(btn, true);
+        const apiBase = typeof API_BASE !== 'undefined' ? API_BASE : '';
         const res = await fetch(
-          `/api/auth/google/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
+          `${apiBase}/api/auth/google/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
         );
         const data = await res.json();
         if (!res.ok || !data.url) {
@@ -105,7 +106,8 @@ async function confirmGoogleRoleSelection(selectedRole) {
   }
 
   try {
-    const res = await fetch('/api/auth/google/role', {
+    const apiBase = typeof API_BASE !== 'undefined' ? API_BASE : '';
+    const res = await fetch(`${apiBase}/api/auth/google/role`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

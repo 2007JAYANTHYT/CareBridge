@@ -358,7 +358,7 @@ function closeInAppCallOverlay(call) {
 function triggerCallVibration() {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
-      navigator.vibrate([850, 200, 850, 200, 850, 350]);
+      navigator.vibrate([1000, 200, 1000, 200, 1000, 300]);
     } catch (_) {}
   }
 }
@@ -390,21 +390,21 @@ function startRingtone() {
       }
 
       const now = audioCtx.currentTime;
-      // Default melodic dual-tone phone ringtone (two crisp bursts per cycle)
+      // Loud default melodic dual-tone phone ringtone
       [0, 0.42].forEach((offset) => {
         [440, 480].forEach((freq) => {
           const osc = audioCtx.createOscillator();
           const gain = audioCtx.createGain();
-          osc.type = 'sine';
+          osc.type = 'triangle';
           osc.frequency.setValueAtTime(freq, now + offset);
           gain.gain.setValueAtTime(0.001, now + offset);
-          gain.gain.exponentialRampToValueAtTime(0.18, now + offset + 0.03);
-          gain.gain.setValueAtTime(0.18, now + offset + 0.28);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.34);
+          gain.gain.exponentialRampToValueAtTime(0.45, now + offset + 0.03);
+          gain.gain.setValueAtTime(0.45, now + offset + 0.30);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.36);
           osc.connect(gain);
           gain.connect(audioCtx.destination);
           osc.start(now + offset);
-          osc.stop(now + offset + 0.35);
+          osc.stop(now + offset + 0.37);
         });
       });
     } catch (_) {

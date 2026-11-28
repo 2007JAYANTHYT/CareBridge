@@ -15,6 +15,10 @@ function initCaregiverDashboard() {
     return;
   }
 
+  if ('Notification' in window && Notification.permission === 'default') {
+    try { Notification.requestPermission().catch(() => {}); } catch (_) {}
+  }
+
   if (user) {
     const cgName = document.getElementById('caregiverName');
     if (cgName) cgName.textContent = user.name || 'Caregiver';
@@ -823,6 +827,10 @@ function renderAlerts(alerts) {
   const notifList = document.getElementById('notificationList');
   const unread = alerts.filter(a => !a.is_read);
   updateNotificationBadge(unread.length);
+
+  if (typeof pushBrowserNotificationForAlert === 'function') {
+    unread.forEach((a) => pushBrowserNotificationForAlert(a));
+  }
 
   if (medContainer) {
     const medAlerts = alerts.filter(a => !['emergency_sos', 'emergency_unanswered'].includes(a.type));

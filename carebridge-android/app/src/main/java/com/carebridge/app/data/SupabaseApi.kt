@@ -586,6 +586,23 @@ class SupabaseApi {
         }
     }
 
+    suspend fun updateAuthUserName(newName: String, token: String) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put(
+            "data",
+            JSONObject()
+                .put("name", newName)
+                .put("full_name", newName)
+        )
+        val req = Request.Builder()
+            .url("${baseUrl()}/auth/v1/user")
+            .addHeader("apikey", anonKey())
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Content-Type", "application/json")
+            .put(body.toString().toRequestBody(jsonMedia))
+            .build()
+        client.newCall(req).execute().close()
+    }
+
     suspend fun deleteRest(tableAndFilter: String, token: String) = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/$tableAndFilter")

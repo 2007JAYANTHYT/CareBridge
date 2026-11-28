@@ -286,6 +286,11 @@ class LocalDatabaseHelper(context: Context) :
         writableDatabase.update("profiles", cv, "id = ?", arrayOf(userId))
     }
 
+    fun updateUserName(userId: String, newName: String) {
+        val cv = ContentValues().apply { put("name", newName.trim()) }
+        writableDatabase.update("profiles", cv, "id = ?", arrayOf(userId))
+    }
+
     fun getEmergencyContacts(patientId: String): List<EmergencyContact> {
         val list = mutableListOf<EmergencyContact>()
         val c = readableDatabase.rawQuery(

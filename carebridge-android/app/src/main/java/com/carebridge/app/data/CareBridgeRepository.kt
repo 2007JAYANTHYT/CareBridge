@@ -187,6 +187,24 @@ class CareBridgeRepository(context: Context) {
         saveSession(user.copy(preferredLanguage = language))
     }
 
+    suspend fun updateUserName(user: UserProfile, newName: String): UserProfile = withContext(Dispatchers.IO) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) throw IllegalArgumentException("Name cannot be empty")
+        if (isCloudMode && user.accessToken.isNotBlank()) {
+            supabase.patchRest(
+                "profiles?id=eq.${user.id}",
+                JSONObject().put("name", cleanName),
+                user.accessToken
+            )
+            runCatching { supabase.updateAuthUserName(cleanName, user.accessToken) }
+        } else {
+            localDb.updateUserName(user.id, cleanName)
+        }
+        val updated = user.copy(name = cleanName)
+        saveSession(updated)
+        updated
+    }
+
     suspend fun getEmergencyContacts(user: UserProfile, patientId: String = user.id): List<EmergencyContact> =
         withContext(Dispatchers.IO) {
             if (isCloudMode && user.accessToken.isNotBlank()) {

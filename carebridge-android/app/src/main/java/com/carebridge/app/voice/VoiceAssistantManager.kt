@@ -42,6 +42,8 @@ class VoiceAssistantManager(context: Context) {
     private var onSpeechComplete: (() -> Unit)? = null
     private var focusRequest: AudioFocusRequest? = null
 
+    private var ringFocusRequest: AudioFocusRequest? = null
+    private var previousAlarmVol: Int? = null
     private var ringtonePlayer: MediaPlayer? = null
     private var toneGenerator: ToneGenerator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -95,6 +97,32 @@ class VoiceAssistantManager(context: Context) {
         stopRingtone()
         startCallVibration(appContext, repeat = true)
 
+        // Ensure incoming call audio plays loud through speaker on Alarm channel (unaffected by silent ring mode)
+        runCatching {
+            val am = audioManager
+            if (am != null) {
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val currVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                val targetVol = maxOf(currVol, (maxVol * 0.90f).toInt().coerceAtLeast(1))
+                if (currVol < targetVol) {
+                    previousAlarmVol = currVol
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .build()
+                    ringFocusRequest = req
+                    am.requestAudioFocus(req)
+                }
+            }
+        }
+
         val ringUri = runCatching {
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -106,12 +134,13 @@ class VoiceAssistantManager(context: Context) {
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setUsage(AudioAttributes.USAGE_ALARM)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
                     )
                     setDataSource(appContext, ringUri)
                     isLooping = true
+                    setVolume(1.0f, 1.0f)
                     prepare()
                     start()
                 }
@@ -124,14 +153,14 @@ class VoiceAssistantManager(context: Context) {
 
         if (!startedMedia) {
             runCatching {
-                toneGenerator = ToneGenerator(AudioManager.STREAM_RING, 85)
+                toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 100)
             }
             val runnable = object : Runnable {
                 override fun run() {
                     runCatching {
-                        toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 900)
+                        toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1100)
                     }
-                    mainHandler.postDelayed(this, 2400L)
+                    mainHandler.postDelayed(this, 2200L)
                 }
             }
             ringingRunnable = runnable
@@ -155,6 +184,19 @@ class VoiceAssistantManager(context: Context) {
             toneGenerator?.release()
         }
         toneGenerator = null
+        runCatching {
+            val am = audioManager
+            if (am != null) {
+                previousAlarmVol?.let { prev ->
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ringFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                }
+            }
+        }
+        previousAlarmVol = null
+        ringFocusRequest = null
     }
 
     fun speak(text: String, language: AppLanguage, onComplete: (() -> Unit)? = null) {
@@ -330,7 +372,7 @@ class VoiceAssistantManager(context: Context) {
     }
 
     companion object {
-        val CALL_VIBRATION_TIMINGS = longArrayOf(0L, 900L, 250L, 900L, 250L, 900L, 450L)
+        val CALL_VIBRATION_TIMINGS = longArrayOf(0L, 1000L, 200L, 1000L, 200L, 1000L, 300L)
         private val CALL_VIBRATION_AMPLITUDES = intArrayOf(0, 255, 0, 255, 0, 255, 0)
 
         private fun resolveVibrator(context: Context): Vibrator? {
@@ -357,17 +399,22 @@ class VoiceAssistantManager(context: Context) {
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val attrs = VibrationAttributes.Builder()
-                        .setUsage(VibrationAttributes.USAGE_RINGTONE)
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
                         .build()
                     vibrator.vibrate(effect, attrs)
                 } else {
                     @Suppress("DEPRECATION")
                     val audioAttrs = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                     @Suppress("DEPRECATION")
                     vibrator.vibrate(effect, audioAttrs)
+                }
+            }.onFailure {
+                runCatching {
+                    resolveVibrator(context.applicationContext)
+                        ?.vibrate(VibrationEffect.createOneShot(1000L, VibrationEffect.DEFAULT_AMPLITUDE))
                 }
             }
         }
