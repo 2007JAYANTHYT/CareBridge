@@ -207,7 +207,7 @@ router.post('/medication', authenticateToken, async (req, res) => {
       .prepare(
         `SELECT r.*, m.medicine_name, m.dose, m.special_instructions,
                 COALESCE(r.call_language, m.call_language, u.preferred_language, 'en') AS effective_call_language,
-                p.emergency_phone, u.name AS patient_name, u.phone AS patient_phone, u.preferred_language
+                p.emergency_phone, u.id AS patient_user_id, u.name AS patient_name, u.phone AS patient_phone, u.preferred_language
          FROM medication_reminders r
          JOIN medications m ON r.medication_id = m.id
          JOIN patients p ON r.patient_id = p.id
@@ -280,6 +280,17 @@ router.post('/medication', authenticateToken, async (req, res) => {
        SET status = 'calling', updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`
     ).run(reminder.id);
+
+    if (reminder.patient_user_id) {
+      notificationService.createNotification({
+        userId: reminder.patient_user_id,
+        type: 'medication_call',
+        title: `Incoming Voice Call: ${reminder.medicine_name}`,
+        message: `MediVox voice reminder is calling for ${reminder.medicine_name} (${reminder.dose}).`,
+        relatedEventType: 'medication_reminder',
+        relatedEventId: reminder.id,
+      });
+    }
 
     const callLog = db
       .prepare('SELECT * FROM medication_call_logs WHERE id = ?')
@@ -408,18 +419,16 @@ router.post('/in-app/respond', authenticateToken, async (req, res) => {
         ).run(targetReminderId);
       }
 
-      // Notify caregiver after repeated unanswered calls (>= 2) or exhausted retries
-      if (unansweredCount >= 2 || retryCount >= maxRetries) {
-        notificationService.notifyCaregiverMissedMedication({
-          patientId: reminder.patient_id,
-          medicationName: `${reminder.medicine_name} (${unansweredCount} unanswered reminder call(s) — dose unconfirmed)`,
-          missedCount: unansweredCount,
-          reminderId: targetReminderId,
-        });
-      }
+      // Immediately notify linked caregivers when a reminder call is not lifted / unanswered
+      notificationService.notifyCaregiverMissedMedication({
+        patientId: reminder.patient_id,
+        medicationName: `${reminder.medicine_name} (not lifted / missed call #${unansweredCount})`,
+        missedCount: unansweredCount,
+        reminderId: targetReminderId,
+      });
 
       return res.json({
-        message: 'Unanswered call recorded without assuming missed dose',
+        message: 'Missed / unanswered call recorded and caregiver notified',
         call_status: normalizedStatus,
         unanswered_count: unansweredCount,
         next_reminder: nextReminder,

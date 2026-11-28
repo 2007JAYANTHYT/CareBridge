@@ -2306,6 +2306,16 @@ table.table {
   white-space: nowrap;
 }
 
+.brand-logo-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: block;
+  object-fit: contain;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+}
+
 .navbar-brand:hover {
   color: var(--primary-light);
 }
@@ -3201,4 +3211,156 @@ table.table {
   font-size: 0.8rem;
   line-height: 1.35;
   color: #475569;
+}
+
+/* --------------------------------------------------------------------------
+   DARK / NORMAL MODE THEME TOGGLE & DARK PALETTE
+   -------------------------------------------------------------------------- */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.72rem;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: var(--radius-xs);
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: var(--transition);
+}
+
+.theme-toggle-btn:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="dark"] {
+  --primary: #14b8a6;
+  --primary-dark: #0d9488;
+  --primary-light: #134e4a;
+  --secondary: #10b981;
+  --secondary-light: #064e3b;
+  --danger: #f87171;
+  --danger-light: #450a0a;
+  --warning: #fbbf24;
+  --warning-light: #451a03;
+  --info: #38bdf8;
+  --text: #f1f5f9;
+  --text-light: #cbd5e1;
+  --text-muted: #94a3b8;
+  --bg: #0b1413;
+  --bg-card: #111e1d;
+  --border: #233b37;
+  --border-light: #1a2e2b;
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 14px 30px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+[data-theme="dark"] body {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+[data-theme="dark"] .site-header {
+  background: linear-gradient(135deg, #062c28 0%, #0b4640 100%);
+  border-bottom: 1px solid var(--border);
+}
+
+[data-theme="dark"] .card,
+[data-theme="dark"] .section-card,
+[data-theme="dark"] .auth-card,
+[data-theme="dark"] .modal,
+[data-theme="dark"] .notification-panel,
+[data-theme="dark"] .user-dropdown-menu,
+[data-theme="dark"] .medication-card,
+[data-theme="dark"] .reminder-item,
+[data-theme="dark"] .overview-item,
+[data-theme="dark"] .stat-card,
+[data-theme="dark"] .inapp-phone-card,
+[data-theme="dark"] .inapp-transcript-box,
+[data-theme="dark"] .role-choice-modal-card {
+  background-color: var(--bg-card);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .form-control,
+[data-theme="dark"] select.form-control,
+[data-theme="dark"] textarea.form-control {
+  background-color: #162624;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .form-control::placeholder {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .lang-selector option {
+  background-color: #162624;
+  color: var(--text);
+}
+
+[data-theme="dark"] .btn-outline,
+[data-theme="dark"] .btn-ghost {
+  color: #5eead4;
+  border-color: var(--border);
+  background-color: transparent;
+}
+
+[data-theme="dark"] .btn-outline:hover {
+  background-color: #134e4a;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .alert-warning {
+  background-color: #451a03;
+  color: #fde68a;
+  border-color: #78350f;
+}
+
+[data-theme="dark"] .alert-danger {
+  background-color: #450a0a;
+  color: #fecaca;
+  border-color: #7f1d1d;
+}
+
+[data-theme="dark"] .alert-success {
+  background-color: #064e3b;
+  color: #a7f3d0;
+  border-color: #065f46;
+}
+
+[data-theme="dark"] .data-table th,
+[data-theme="dark"] .data-table td {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+[data-theme="dark"] .data-table th {
+  background-color: #162624;
+}
+
+[data-theme="dark"] .role-choice-card {
+  background: #162624;
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .role-choice-title {
+  color: var(--text);
+}
+
+[data-theme="dark"] .role-choice-desc {
+  color: var(--text-light);
+}
+
+[data-theme="dark"] .footer,
+[data-theme="dark"] .site-footer {
+  background-color: #07100f;
+  color: var(--text-light);
+  border-top: 1px solid var(--border);
 }

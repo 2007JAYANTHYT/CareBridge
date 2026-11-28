@@ -165,14 +165,34 @@ function openAddTabletModal() {
       </div>
     </div>
     <div class="form-group">
-      <label>Daily Schedule Times</label>
+      <label>Daily Schedule Times (12-Hour Format)</label>
       <div class="flex gap-1 flex-wrap mb-1" id="tabletSlotPresets">
-        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn active" data-slot="08:00">Morning 08:00</button>
-        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="13:00">Afternoon 13:00</button>
-        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="18:00">Evening 18:00</button>
-        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="21:00">Night 21:00</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn active" data-slot="08:00 AM">Morning 8:00 AM</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="01:00 PM">Afternoon 1:00 PM</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="06:00 PM">Evening 6:00 PM</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="09:00 PM">Night 9:00 PM</button>
       </div>
-      <input type="text" id="tabletTiming" class="form-control" value="08:00" placeholder="08:00, 21:00" required />
+      <div class="flex gap-1 mb-1" style="align-items:center; flex-wrap:wrap;">
+        <select id="tabletCustomHour" class="form-control" aria-label="Hour" style="width:auto; min-width:72px;">
+          ${Array.from({ length: 12 }, (_, idx) => {
+            const h = String(idx + 1).padStart(2, '0');
+            return `<option value="${h}" ${h === '08' ? 'selected' : ''}>${h}</option>`;
+          }).join('')}
+        </select>
+        <span>:</span>
+        <select id="tabletCustomMinute" class="form-control" aria-label="Minute" style="width:auto; min-width:72px;">
+          ${Array.from({ length: 60 }, (_, m) => {
+            const mm = String(m).padStart(2, '0');
+            return `<option value="${mm}">${mm}</option>`;
+          }).join('')}
+        </select>
+        <select id="tabletCustomAmPm" class="form-control" aria-label="AM or PM" style="width:auto; min-width:76px;">
+          <option value="AM">AM</option>
+          <option value="PM">PM</option>
+        </select>
+        <button type="button" class="btn btn-sm btn-outline" id="addCustomTimeBtn">+ Add Time</button>
+      </div>
+      <input type="text" id="tabletTiming" class="form-control" value="08:00 AM" placeholder="08:00 AM, 09:00 PM" required />
     </div>
     <div class="form-row">
       <div class="form-group">
@@ -236,6 +256,14 @@ function openAddTabletModal() {
   const presetsWrap = document.getElementById('tabletSlotPresets');
   const timingInput = document.getElementById('tabletTiming');
   const freqInput = document.getElementById('tabletFrequency');
+  const updateFreqFromTiming = () => {
+    if (!freqInput || !timingInput) return;
+    const count = timingInput.value.split(/[,;]+/).map((s) => s.trim()).filter(Boolean).length;
+    if (count > 0) {
+      freqInput.value = count === 1 ? 'Once daily' : count === 2 ? 'Twice daily' : `${count}x daily`;
+    }
+  };
+
   if (presetsWrap && timingInput) {
     presetsWrap.querySelectorAll('.slot-toggle-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -245,11 +273,28 @@ function openAddTabletModal() {
           .map((b) => b.dataset.slot);
         if (activeSlots.length) {
           timingInput.value = activeSlots.join(', ');
-          if (freqInput) {
-            freqInput.value = activeSlots.length === 1 ? 'Once daily' : activeSlots.length === 2 ? 'Twice daily' : `${activeSlots.length}x daily`;
-          }
+          updateFreqFromTiming();
         }
       });
+    });
+  }
+
+  const addCustomBtn = document.getElementById('addCustomTimeBtn');
+  if (addCustomBtn && timingInput) {
+    addCustomBtn.addEventListener('click', () => {
+      const hh = document.getElementById('tabletCustomHour')?.value || '08';
+      const mm = document.getElementById('tabletCustomMinute')?.value || '00';
+      const mer = document.getElementById('tabletCustomAmPm')?.value || 'AM';
+      const slot = `${hh}:${mm} ${mer}`;
+      const existing = timingInput.value
+        .split(/[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!existing.includes(slot)) {
+        existing.push(slot);
+        timingInput.value = existing.join(', ');
+        updateFreqFromTiming();
+      }
     });
   }
 }
@@ -359,10 +404,11 @@ async function selectPatient(patientId) {
       }
       renderActiveScheduleRules(medsRes.value.active_medications || []);
       const meds = medsRes.value.schedule || medsRes.value.medications || [];
-      renderMedicationSchedule(meds);
+      const missedCalls = medsRes.value.missed_calls || [];
+      renderMedicationSchedule(meds, missedCalls);
     } else {
       renderActiveScheduleRules([]);
-      renderMedicationSchedule([]);
+      renderMedicationSchedule([], []);
     }
 
     if (adherenceRes.status === 'fulfilled' && adherenceRes.value) {
@@ -407,7 +453,7 @@ function renderActiveScheduleRules(activeMeds) {
             <span class="badge badge-primary">${escapeHtml(med.dose || '1 tablet')}</span>
           </div>
           <div class="med-time">
-            ⏰ ${escapeHtml(med.timing || '08:00')} • ${escapeHtml(med.duration_days || 7)} day(s)
+            ⏰ ${escapeHtml(typeof formatTiming12Hour === 'function' ? formatTiming12Hour(med.timing || '08:00 AM') : (med.timing || '08:00 AM'))} • ${escapeHtml(med.duration_days || 7)} day(s)
             ${med.special_instructions ? ` • ${escapeHtml(med.special_instructions)}` : ''}
           </div>
         </div>
@@ -451,13 +497,38 @@ function renderActiveScheduleRules(activeMeds) {
   });
 }
 
-function renderMedicationSchedule(meds) {
+function renderMedicationSchedule(meds, missedCalls = []) {
   const container = document.getElementById('caregiverMedList') || document.getElementById('medicationScheduleList');
   if (!container) return;
 
   container.innerHTML = '';
+
+  if (Array.isArray(missedCalls) && missedCalls.length) {
+    const missedBanner = document.createElement('div');
+    missedBanner.className = 'mb-2';
+    missedBanner.innerHTML = `
+      <div style="margin-bottom:6px;"><strong style="font-size:0.9rem; color:#dc2626;">📵 Missed / Not Lifted Voice Calls (${missedCalls.length})</strong></div>
+      ${missedCalls.slice(0, 6).map((mc) => `
+        <div class="medication-card status-missed" style="margin-bottom:6px; border-left:4px solid #dc2626;">
+          <div class="med-info">
+            <div class="med-name">
+              <span>${escapeHtml(mc.medicine_name || 'Medication')}</span>
+              <span class="badge badge-danger">MISSED CALL (NOT LIFTED)</span>
+            </div>
+            <div class="med-time">
+              📞 Ring at ${formatTime(mc.started_at || mc.scheduled_time)} • ${escapeHtml(mc.dose || '')}
+            </div>
+          </div>
+        </div>
+      `).join('')}
+    `;
+    container.appendChild(missedBanner);
+  }
+
   if (!meds || !meds.length) {
-    container.innerHTML = `<p class="empty-state">${escapeHtml(t('no_patient_meds'))}</p>`;
+    if (!missedCalls || !missedCalls.length) {
+      container.innerHTML = `<p class="empty-state">${escapeHtml(t('no_patient_meds'))}</p>`;
+    }
     return;
   }
 

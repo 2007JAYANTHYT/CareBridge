@@ -600,7 +600,10 @@ function setupPatientActions() {
           // Create a quick sample medication if patient hasn't uploaded/verified a plan yet
           const nextMin = new Date(Date.now() + 60000);
           const today = `${nextMin.getFullYear()}-${String(nextMin.getMonth() + 1).padStart(2, '0')}-${String(nextMin.getDate()).padStart(2, '0')}`;
-          const hhmm = `${String(nextMin.getHours()).padStart(2, '0')}:${String(nextMin.getMinutes()).padStart(2, '0')}`;
+          const h24 = nextMin.getHours();
+          const h12 = String(h24 % 12 || 12).padStart(2, '0');
+          const ampm = h24 >= 12 ? 'PM' : 'AM';
+          const hhmm = `${h12}:${String(nextMin.getMinutes()).padStart(2, '0')} ${ampm}`;
           const created = await apiCall('/api/medications', {
             method: 'POST',
             body: JSON.stringify({

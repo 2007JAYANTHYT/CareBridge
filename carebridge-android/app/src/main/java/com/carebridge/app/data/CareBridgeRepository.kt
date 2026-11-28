@@ -488,27 +488,51 @@ class CareBridgeRepository(context: Context) {
         }
     }
 
+    suspend fun recordIncomingCallNotification(
+        user: UserProfile,
+        reminder: MedicationReminder
+    ) = withContext(Dispatchers.IO) {
+        val title = "Incoming AI Voice Call: ${reminder.medicineName}"
+        val doseLabel = reminder.dose.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        val msg = "MediVox voice reminder call is ringing for ${reminder.medicineName}$doseLabel."
+        if (isCloudMode && user.accessToken.isNotBlank()) {
+            runCatching {
+                supabase.postRest(
+                    "notifications",
+                    JSONObject().apply {
+                        put("user_id", user.id)
+                        put("type", "medication_call")
+                        put("title", title)
+                        put("message", msg)
+                    },
+                    user.accessToken
+                )
+            }
+        } else {
+            localDb.createNotification(user.id, "medication_call", title, msg)
+        }
+    }
+
     suspend fun recordUnansweredCall(user: UserProfile, reminder: MedicationReminder): String =
         withContext(Dispatchers.IO) {
-            // Unanswered call is NEVER treated as proof that patient missed a dose
             recordCallLogCloudOrLocal(user, reminder, "unanswered", null, 0)
             val nextRetry = reminder.retryCount + 1
             val now = System.currentTimeMillis()
             val retryAt = now + 10 * 60 * 1000L
             if (nextRetry <= reminder.maxRetries && retryAt <= reminder.windowEndMillis) {
                 updateReminderCloudOrLocal(user, reminder.id, "pending", null, nextRetry, retryAt)
+            } else {
+                updateReminderCloudOrLocal(user, reminder.id, "missed", null, nextRetry, null)
             }
-            // Notify caregiver after repeated unanswered calls (>= 2)
-            if (nextRetry >= 2) {
-                notifyLinkedCaregivers(
-                    user,
-                    reminder.patientId,
-                    "medication_missed",
-                    "Repeated Unanswered Calls: ${user.name}",
-                    "$nextRetry unanswered reminder calls for ${reminder.medicineName}. Dose status unconfirmed."
-                )
-            }
-            "Call recorded as unanswered (dose not assumed missed)."
+            // Immediately alert linked caregivers when a reminder call is not lifted / unanswered
+            notifyLinkedCaregivers(
+                user,
+                reminder.patientId,
+                "medication_missed",
+                "Missed Call (Not Lifted): ${user.name}",
+                "${user.name} did not lift the voice reminder call for ${reminder.medicineName} (${reminder.dose}) (attempt #$nextRetry)."
+            )
+            "Call marked unanswered and guardian alerted."
         }
 
     suspend fun getCallLogs(user: UserProfile, patientId: String = user.id): List<MedicationCallLog> =
@@ -910,7 +934,7 @@ class CareBridgeRepository(context: Context) {
         val cleanName = med.medicineName.trim()
         if (cleanName.isBlank()) throw IllegalArgumentException("Medicine name is required")
         val cleanDose = med.dose.trim().ifBlank { "1 tablet" }
-        val cleanTiming = med.timing.trim().ifBlank { "08:00" }
+        val cleanTiming = LocalDatabaseHelper.formatTiming12Hour(med.timing.trim().ifBlank { "08:00 AM" })
         val cleanFreq = med.frequency.trim().ifBlank { "Daily" }
         val cleanInstr = med.specialInstructions.trim()
         val callLang = AppLanguage.from(med.callLanguage).code

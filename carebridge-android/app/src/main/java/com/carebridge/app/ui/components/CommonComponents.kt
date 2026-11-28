@@ -98,6 +98,7 @@ fun StatSummaryCard(
     }
 }
 
+@Composable
 fun statusColors(status: String): Pair<Color, Color> = when (status.lowercase()) {
     "completed", "taken", "answered", "resolved", "active" -> MedicalGreenLight to MedicalGreen
     "missed", "unanswered", "failed", "problem" -> EmergencyRedLight to EmergencyRed

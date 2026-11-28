@@ -330,6 +330,36 @@ fun PatientDashboardScreen(
             }
         }
 
+        // Recent Notifications (Incoming Voice Calls & Guardian Updates)
+        if (uiState.notifications.isNotEmpty()) {
+            item {
+                ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(s.alertsTitle, style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val nFmt = remember { SimpleDateFormat("hh:mm a, MMM dd", Locale.getDefault()) }
+                        uiState.notifications.take(6).forEach { notif ->
+                            val (nBg, nFg) = statusColors(if (notif.type == "medication_call") "calling" else if (notif.type.contains("emergency")) "missed" else "completed")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(notif.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TextPrimary)
+                                    Text(notif.message, fontSize = 12.sp, color = TextSecondary)
+                                    Text(nFmt.format(Date(notif.createdAtMillis)), fontSize = 11.sp, color = TextSecondary)
+                                }
+                                StatusPill(if (notif.type == "medication_call") "CALL" else "INFO", nBg, nFg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // In-App Call History Logs
         if (uiState.callLogs.isNotEmpty()) {
             item {

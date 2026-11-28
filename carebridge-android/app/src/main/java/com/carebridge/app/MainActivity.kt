@@ -24,6 +24,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -101,8 +103,8 @@ class MainActivity : ComponentActivity() {
         permissionLauncher.launch(permissionsToRequest)
 
         setContent {
-            CareBridgeTheme {
-                val uiState by viewModel.uiState.collectAsState()
+            val uiState by viewModel.uiState.collectAsState()
+            CareBridgeTheme(darkTheme = uiState.darkMode) {
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 LaunchedEffect(uiState.googleAuthUrlEvent) {
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
                             AuthScreen(
                                 uiState = uiState,
                                 onLanguageChange = viewModel::setLanguage,
+                                onToggleDarkMode = viewModel::toggleDarkMode,
                                 onLogin = viewModel::login,
                                 onRegister = viewModel::register,
                                 onSendEmailOtp = viewModel::sendEmailOtp,
@@ -169,13 +172,29 @@ class MainActivity : ComponentActivity() {
                             @OptIn(ExperimentalMaterial3Api::class)
                             TopAppBar(
                                 title = {
-                                    Text(
-                                        text = s.appTitle,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MedicalBlue
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Image(
+                                            painter = painterResource(R.drawable.ic_medivox_logo),
+                                            contentDescription = "MediVox Logo",
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = s.appTitle,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MedicalBlue
+                                        )
+                                    }
                                 },
                                 actions = {
+                                    IconButton(onClick = viewModel::toggleDarkMode) {
+                                        Icon(
+                                            imageVector = if (uiState.darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                            contentDescription = if (uiState.darkMode) "Normal Mode" else "Dark Mode"
+                                        )
+                                    }
                                     LanguageSelectorChip(uiState.language, viewModel::setLanguage)
                                     IconButton(onClick = viewModel::logout) {
                                         Icon(Icons.Default.Logout, contentDescription = s.logout)

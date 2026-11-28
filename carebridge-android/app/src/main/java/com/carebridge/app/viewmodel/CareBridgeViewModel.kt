@@ -61,6 +61,7 @@ data class CareBridgeUiState(
     val selectedCaregiverPatient: CaregiverPatientLink? = null,
     val selectedPatientSchedule: List<MedicationScheduleItem> = emptyList(),
     val selectedPatientReminders: List<MedicationReminder> = emptyList(),
+    val selectedPatientCallLogs: List<MedicationCallLog> = emptyList(),
     val selectedPatientEmergencies: List<EmergencyEvent> = emptyList(),
     val selectedPatientPlan: RecoveryPlan? = null,
     val activeCall: ActiveCallUiState? = null,
@@ -69,6 +70,7 @@ data class CareBridgeUiState(
     val pendingGoogleUser: UserProfile? = null,
     val googleAuthUrlEvent: String? = null,
     val emergencyDialNumberEvent: String? = null,
+    val darkMode: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -77,13 +79,18 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
 
     private val repo = CareBridgeRepository(application)
     val voiceManager = VoiceAssistantManager(application)
+    private val themePrefs = application.getSharedPreferences("medivox_theme_prefs", android.content.Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(
-        CareBridgeUiState(isCloudMode = repo.isCloudMode)
+        CareBridgeUiState(
+            isCloudMode = repo.isCloudMode,
+            darkMode = themePrefs.getBoolean("dark_mode", false)
+        )
     )
     val uiState: StateFlow<CareBridgeUiState> = _uiState.asStateFlow()
 
     private var callTimerRunning = false
+    private var ringTimeoutJob: kotlinx.coroutines.Job? = null
     private var sosCancelled = false
     private var schedulerStarted = false
     private val autoTriggeredReminderIds = mutableSetOf<Long>()
@@ -500,6 +507,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(
                     selectedPatientSchedule = emptyList(),
                     selectedPatientReminders = emptyList(),
+                    selectedPatientCallLogs = emptyList(),
                     selectedPatientEmergencies = emptyList(),
                     selectedPatientPlan = null
                 )
@@ -509,16 +517,19 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         coroutineScope {
             val scheduleDef = async { runCatching { repo.getMedicationSchedule(user, link.patientId) }.getOrDefault(emptyList()) }
             val medsDef = async { runCatching { repo.getReminders(user, link.patientId) }.getOrDefault(emptyList()) }
+            val callLogsDef = async { runCatching { repo.getCallLogs(user, link.patientId) }.getOrDefault(emptyList()) }
             val emergenciesDef = async { runCatching { repo.getEmergencyEvents(user, link.patientId) }.getOrDefault(emptyList()) }
             val planDef = async { runCatching { repo.getLatestRecoveryPlan(user, link.patientId) }.getOrNull() }
             val schedule = scheduleDef.await()
             val meds = medsDef.await()
+            val callLogs = callLogsDef.await()
             val emergencies = emergenciesDef.await()
             val plan = planDef.await()
             _uiState.update {
                 it.copy(
                     selectedPatientSchedule = schedule,
                     selectedPatientReminders = meds,
+                    selectedPatientCallLogs = callLogs,
                     selectedPatientEmergencies = emergencies,
                     selectedPatientPlan = plan
                 )
@@ -692,10 +703,29 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         voiceManager.startRingtone()
+        ReminderAlarmScheduler.showIncomingCallNotification(
+            context = getApplication(),
+            reminderId = target.id,
+            medicineName = target.medicineName,
+            dose = target.dose,
+            silent = true
+        )
+        viewModelScope.launch {
+            runCatching { repo.recordIncomingCallNotification(user, target) }
+        }
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = viewModelScope.launch {
+            delay(30_000L)
+            if (_uiState.value.activeCall?.isAnswered == false) {
+                dismissCallUnanswered()
+            }
+        }
     }
 
     fun answerInAppCall() {
         val call = _uiState.value.activeCall ?: return
+        ringTimeoutJob?.cancel()
+        ReminderAlarmScheduler.cancelCallNotification(getApplication(), call.reminder.id)
         voiceManager.stopRingtone()
         _uiState.update {
             it.copy(
@@ -800,7 +830,18 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun toggleDarkMode() {
+        val next = !_uiState.value.darkMode
+        themePrefs.edit().putBoolean("dark_mode", next).apply()
+        _uiState.update { it.copy(darkMode = next) }
+    }
+
     private fun endCallCleanup() {
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = null
+        _uiState.value.activeCall?.let {
+            ReminderAlarmScheduler.cancelCallNotification(getApplication(), it.reminder.id)
+        }
         callTimerRunning = false
         voiceManager.stopRingtone()
         voiceManager.stopListening()

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.carebridge.app.data.LocalDatabaseHelper
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.RecoveryPlan
 import com.carebridge.app.ui.components.StatusPill
@@ -137,7 +138,11 @@ fun RecoveryPlanScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${med.medicineName} (${med.dose})", fontWeight = FontWeight.Bold)
-                            Text("${med.timing} • ${med.frequency} • ${med.durationDays} days", fontSize = 12.sp, color = TextSecondary)
+                            Text(
+                                "${LocalDatabaseHelper.formatTiming12Hour(med.timing)} • ${med.frequency} • ${med.durationDays} days",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
                             if (med.specialInstructions.isNotBlank()) {
                                 Text(med.specialInstructions, fontSize = 12.sp, color = MedicalBlue)
                             }

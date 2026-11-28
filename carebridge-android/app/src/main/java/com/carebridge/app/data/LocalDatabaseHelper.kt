@@ -988,13 +988,33 @@ class LocalDatabaseHelper(context: Context) :
     }
 
     companion object {
+        fun formatTiming12Hour(timing: String): String {
+            val parts = timing.split(",", ";").map { it.trim() }.filter { it.isNotBlank() }
+            if (parts.isEmpty()) return "08:00 AM"
+            return parts.joinToString(", ") { slot ->
+                val lower = slot.lowercase()
+                if (lower.contains("now") || lower.contains("immediate")) return@joinToString "Now"
+                val match = Regex("^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$", RegexOption.IGNORE_CASE)
+                    .find(lower) ?: return@joinToString slot
+                var h = match.groupValues[1].toIntOrNull() ?: return@joinToString slot
+                val m = match.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+                val mer = match.groupValues[3]
+                if (mer.startsWith("p") && h < 12) h += 12
+                if (mer.startsWith("a") && h == 12) h = 0
+                if (h !in 0..23) return@joinToString slot
+                val suffix = if (h >= 12) "PM" else "AM"
+                val h12 = if (h % 12 == 0) 12 else h % 12
+                String.format(java.util.Locale.US, "%02d:%02d %s", h12, m, suffix)
+            }
+        }
+
         fun computeScheduleTimestamps(
             timing: String,
             durationDays: Int,
             nowMillis: Long = System.currentTimeMillis()
         ): List<Long> {
             val parts = timing.split(",", ";").map { it.trim() }.filter { it.isNotBlank() }
-                .ifEmpty { listOf("08:00") }
+                .ifEmpty { listOf("08:00 AM") }
             val days = durationDays.coerceIn(1, 14)
             val result = mutableListOf<Long>()
 
@@ -1011,13 +1031,13 @@ class LocalDatabaseHelper(context: Context) :
                         set(java.util.Calendar.SECOND, 0)
                         set(java.util.Calendar.MILLISECOND, 0)
                     }
-                    val match = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?").find(lower)
+                    val match = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?").find(lower)
                     if (match != null) {
                         var h = match.groupValues[1].toIntOrNull() ?: 8
                         val m = match.groupValues[2].toIntOrNull() ?: 0
                         val mer = match.groupValues[3]
-                        if (mer == "pm" && h < 12) h += 12
-                        if (mer == "am" && h == 12) h = 0
+                        if (mer.startsWith("p") && h < 12) h += 12
+                        if (mer.startsWith("a") && h == 12) h = 0
                         cal.set(java.util.Calendar.HOUR_OF_DAY, h.coerceIn(0, 23))
                         cal.set(java.util.Calendar.MINUTE, m.coerceIn(0, 59))
                     } else {

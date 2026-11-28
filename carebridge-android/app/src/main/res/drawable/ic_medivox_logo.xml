@@ -1,0 +1,40 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Rounded Badge Container -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M28,4 L80,4 Q104,4 104,28 L104,80 Q104,104 80,104 L28,104 Q4,104 4,80 L4,28 Q4,4 28,4 Z" />
+    <path
+        android:fillColor="#134E4A"
+        android:pathData="M28,4 L80,4 Q104,4 104,28 L104,54 Q54,74 4,48 L4,28 Q4,4 28,4 Z" />
+    <path
+        android:fillAlpha="0.16"
+        android:fillColor="#14B8A6"
+        android:pathData="M54,14 A40,40 0 1,0 54,94 A40,40 0 1,0 54,14 Z" />
+    <!-- Medical Cross -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36.5,29 C39.81,29 42.5,31.69 42.5,35 L42.5,73 C42.5,76.31 39.81,79 36.5,79 C33.19,79 30.5,76.31 30.5,73 L30.5,35 C30.5,31.69 33.19,29 36.5,29 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,54 C14,50.69 16.69,48 20,48 L53,48 C56.31,48 59,50.69 59,54 C59,57.31 56.31,60 53,60 L20,60 C16.69,60 14,57.31 14,54 Z" />
+    <!-- Voice Pulse Waves -->
+    <path
+        android:pathData="M64,41 Q72,54 64,67"
+        android:strokeColor="#CCFBF1"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.2" />
+    <path
+        android:pathData="M74,33 Q85,54 74,75"
+        android:strokeColor="#6EE7B7"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.2" />
+    <path
+        android:pathData="M84,25 Q97,54 84,83"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+</vector>

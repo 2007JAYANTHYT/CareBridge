@@ -1,5 +1,6 @@
 package com.carebridge.app.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -7,18 +8,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.carebridge.app.R
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.AppLanguage
 import com.carebridge.app.model.UserRole
@@ -30,6 +35,7 @@ import com.carebridge.app.viewmodel.CareBridgeUiState
 fun AuthScreen(
     uiState: CareBridgeUiState,
     onLanguageChange: (AppLanguage) -> Unit,
+    onToggleDarkMode: () -> Unit = {},
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String, UserRole, AppLanguage) -> Unit,
     onSendEmailOtp: (String, UserRole) -> Unit,
@@ -76,13 +82,14 @@ fun AuthScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.LocalHospital,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                        Image(
+                            painter = painterResource(R.drawable.ic_medivox_logo),
+                            contentDescription = "MediVox Logo",
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = s.appTitle,
                             color = Color.White,
@@ -90,7 +97,16 @@ fun AuthScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
-                    LanguageSelectorChip(uiState.language, onLanguageChange)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onToggleDarkMode) {
+                            Icon(
+                                imageVector = if (uiState.darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = if (uiState.darkMode) "Normal Mode" else "Dark Mode",
+                                tint = Color.White
+                            )
+                        }
+                        LanguageSelectorChip(uiState.language, onLanguageChange)
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(

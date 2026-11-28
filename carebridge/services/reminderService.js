@@ -120,6 +120,7 @@ async function processDueReminders() {
            m.is_active AS medication_active,
            COALESCE(mr.call_language, m.call_language, u.preferred_language, 'en') AS effective_call_language,
            p.emergency_phone,
+           u.id AS patient_user_id,
            u.name AS patient_name,
            u.phone AS patient_phone,
            u.preferred_language
@@ -179,6 +180,17 @@ async function processDueReminders() {
              (reminder_id, patient_id, call_sid, call_status)
              VALUES (?, ?, ?, ?)`
           ).run(reminder.id, reminder.patient_id, callResult.callSid, initialCallStatus);
+        }
+
+        if (reminder.patient_user_id) {
+          notificationService.createNotification({
+            userId: reminder.patient_user_id,
+            type: 'medication_call',
+            title: `Incoming Voice Call: ${reminder.medicine_name}`,
+            message: `MediVox voice reminder is calling for ${reminder.medicine_name} (${reminder.dose}).`,
+            relatedEventType: 'medication_reminder',
+            relatedEventId: reminder.id,
+          });
         }
 
         callsTriggered += 1;
@@ -588,11 +600,37 @@ function createRemindersForMedication(medication, tzOffsetMinutes = new Date().g
     throw new Error('Medication object with id and patient_id is required');
   }
 
-  const timingStr = String(medication.timing || '08:00');
+  const timingStr = String(medication.timing || '08:00 AM');
+  const keywordMap = {
+    morning: '08:00 AM',
+    breakfast: '08:00 AM',
+    noon: '12:00 PM',
+    afternoon: '01:00 PM',
+    lunch: '01:00 PM',
+    evening: '06:00 PM',
+    dinner: '07:00 PM',
+    night: '09:00 PM',
+    bedtime: '10:00 PM',
+  };
   const timings = timingStr
-    .split(',')
-    .map((t) => t.trim())
-    .filter((t) => /^\d{1,2}:\d{2}$/.test(t));
+    .split(/[,;]+/)
+    .map((t) => {
+      const clean = t.trim();
+      const kw = keywordMap[clean.toLowerCase()];
+      return kw || clean;
+    })
+    .map((t) => {
+      const m = t.toLowerCase().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/);
+      if (!m) return null;
+      let hour = parseInt(m[1], 10);
+      const minute = m[2] ? parseInt(m[2], 10) : 0;
+      const mer = m[3] || '';
+      if (mer.startsWith('p') && hour < 12) hour += 12;
+      if (mer.startsWith('a') && hour === 12) hour = 0;
+      if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+      return { hour, minute };
+    })
+    .filter(Boolean);
 
   if (timings.length === 0) {
     return [];
@@ -635,13 +673,8 @@ function createRemindersForMedication(medication, tzOffsetMinutes = new Date().g
     const month = dayDate.getUTCMonth();
     const date = dayDate.getUTCDate();
 
-    for (const timePart of timings) {
-      const [hourStr, minuteStr] = timePart.split(':');
-      const hour = parseInt(hourStr, 10);
-      const minute = parseInt(minuteStr, 10);
-      if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-        continue;
-      }
+    for (const slot of timings) {
+      const { hour, minute } = slot;
 
       const scheduledDate = new Date(Date.UTC(year, month, date, hour, minute, 0) + safeOffset * 60000);
       if (scheduledDate.getTime() + 2 * 60 * 60 * 1000 < now.getTime()) {

@@ -1,8 +1,55 @@
+const MEDIVOX_THEME_KEY = 'medivox_theme';
+
+function getSavedTheme() {
+  return localStorage.getItem(MEDIVOX_THEME_KEY) === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  const mode = theme === 'dark' ? 'dark' : 'light';
+  localStorage.setItem(MEDIVOX_THEME_KEY, mode);
+  if (mode === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) {
+    btn.textContent = mode === 'dark' ? '☀️ Normal' : '🌙 Dark';
+    btn.setAttribute('aria-pressed', mode === 'dark' ? 'true' : 'false');
+    btn.title = mode === 'dark' ? 'Switch to Normal Mode' : 'Switch to Dark Mode';
+  }
+}
+
+function toggleThemeMode() {
+  const next = getSavedTheme() === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+}
+
+function ensureThemeToggleButton() {
+  const actions = document.querySelector('.navbar-actions');
+  if (!actions || document.getElementById('themeToggleBtn')) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'themeToggleBtn';
+  btn.className = 'theme-toggle-btn';
+  btn.addEventListener('click', toggleThemeMode);
+  const langWrapper = actions.querySelector('.lang-selector-wrapper');
+  if (langWrapper) {
+    actions.insertBefore(btn, langWrapper);
+  } else {
+    actions.prepend(btn);
+  }
+  applyTheme(getSavedTheme());
+}
+
+applyTheme(getSavedTheme());
+
 document.addEventListener('DOMContentLoaded', () => {
   initApp();
 });
 
 function initApp() {
+  ensureThemeToggleButton();
   const path = window.location.pathname;
   const publicPages = ['/', '/index.html', '/login.html'];
   const token = localStorage.getItem('token');
@@ -292,22 +339,47 @@ function formatDate(dateStr) {
   return d.toLocaleDateString();
 }
 
+function formatTimingSlot12Hour(slot) {
+  const raw = String(slot || '').trim();
+  if (!raw) return '';
+  if (/now|immediate/i.test(raw)) return 'Now';
+  const match = raw.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/i);
+  if (!match) return raw;
+  let hour = parseInt(match[1], 10);
+  const minute = String(match[2] ? parseInt(match[2], 10) : 0).padStart(2, '0');
+  const merRaw = (match[3] || '').toLowerCase();
+  if (Number.isNaN(hour)) return raw;
+  if (merRaw.startsWith('p') && hour < 12) hour += 12;
+  if (merRaw.startsWith('a') && hour === 12) hour = 0;
+  if (hour < 0 || hour > 23) return raw;
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const h12 = String(hour % 12 || 12).padStart(2, '0');
+  return `${h12}:${minute} ${ampm}`;
+}
+
+function formatTiming12Hour(timingStr) {
+  if (!timingStr) return 'N/A';
+  const parts = String(timingStr)
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!parts.length) return String(timingStr);
+  return parts.map(formatTimingSlot12Hour).join(', ');
+}
+
 function formatTime(timeStr) {
   if (!timeStr) return 'N/A';
-  if (typeof timeStr === 'string' && timeStr.includes(':') && timeStr.length <= 5) {
-    const [h, m] = timeStr.split(':');
-    const hour = parseInt(h, 10);
-    if (!isNaN(hour)) {
-      const ampm = hour >= 12 ? 'PM' : 'AM';
-      return `${hour % 12 || 12}:${m} ${ampm}`;
-    }
+  const raw = String(timeStr).trim();
+  const isSlotList = /^(\d{1,2}(:\d{2})?\s*(am|pm)?|morning|afternoon|evening|night|breakfast|lunch|dinner|bedtime|now)(\s*[,;]\s*.*)?$/i.test(raw);
+  if (isSlotList) {
+    return formatTiming12Hour(raw);
   }
-  const normalized = typeof timeStr === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timeStr)
-    ? timeStr.replace(' ', 'T') + 'Z'
-    : timeStr;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw)
+    ? raw.replace(' ', 'T') + 'Z'
+    : raw;
   const d = new Date(normalized);
-  if (isNaN(d.getTime())) return timeStr;
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (isNaN(d.getTime())) return raw;
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 }
 
 function formatDateTime(dateStr) {
@@ -340,6 +412,7 @@ window.logout = logout;
 window.getUserData = getUserData;
 window.formatDate = formatDate;
 window.formatTime = formatTime;
+window.formatTiming12Hour = formatTiming12Hour;
 window.formatDateTime = formatDateTime;
 window.escapeHtml = escapeHtml;
 window.toggleNotificationPanel = toggleNotificationPanel;

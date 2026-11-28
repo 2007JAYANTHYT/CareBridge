@@ -488,6 +488,19 @@ router.get('/patients/:patientId/medications', authenticateToken, (req, res) => 
       )
       .all(patientId);
 
+    const missedCalls = db
+      .prepare(
+        `SELECT mcl.*, m.medicine_name, m.dose, mr.scheduled_time
+         FROM medication_call_logs mcl
+         JOIN medication_reminders mr ON mcl.reminder_id = mr.id
+         JOIN medications m ON mr.medication_id = m.id
+         WHERE mcl.patient_id = ?
+           AND mcl.call_status IN ('unanswered', 'no-answer', 'failed')
+         ORDER BY mcl.id DESC
+         LIMIT 20`
+      )
+      .all(patientId);
+
     const patientUser = db
       .prepare('SELECT u.preferred_language FROM patients p JOIN users u ON p.user_id = u.id WHERE p.id = ?')
       .get(patientId);
@@ -496,6 +509,7 @@ router.get('/patients/:patientId/medications', authenticateToken, (req, res) => 
       schedule,
       medications: schedule,
       active_medications: activeMedications,
+      missed_calls: missedCalls,
       patient_call_language: (patientUser && patientUser.preferred_language) || 'en',
     });
   } catch (err) {

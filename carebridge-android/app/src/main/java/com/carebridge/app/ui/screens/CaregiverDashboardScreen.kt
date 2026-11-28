@@ -1,12 +1,15 @@
 package com.carebridge.app.ui.screens
 
+import android.app.TimePickerDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -14,13 +17,17 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhoneMissed
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.carebridge.app.data.LocalDatabaseHelper
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.AdherenceSummary
 import com.carebridge.app.model.AppLanguage
@@ -153,7 +160,7 @@ fun CaregiverDashboardScreen(
                         Text("Uploaded Rx Ready to Verify (${pendingPlan.medications.size} meds)", fontWeight = FontWeight.Bold, color = MedicalBlue)
                         Spacer(modifier = Modifier.height(4.dp))
                         pendingPlan.medications.forEach { m ->
-                            Text("• ${m.medicineName} (${m.dose}) — ${m.timing}", fontSize = 12.sp, color = TextPrimary)
+                            Text("• ${m.medicineName} (${m.dose}) — ${LocalDatabaseHelper.formatTiming12Hour(m.timing)}", fontSize = 12.sp, color = TextPrimary)
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
@@ -284,7 +291,7 @@ fun CaregiverDashboardScreen(
             item { Text("No missed-call or SOS alerts.", color = TextSecondary) }
         } else {
             items(uiState.notifications, key = { it.id }) { n ->
-                val isUrgent = n.type.startsWith("emergency") || n.type == "medication_problem"
+                val isUrgent = n.type.startsWith("emergency") || n.type == "medication_problem" || n.type == "medication_missed"
                 ElevatedCard(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.elevatedCardColors(
@@ -294,7 +301,7 @@ fun CaregiverDashboardScreen(
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(n.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            if (!n.isRead) StatusPill("NEW", MedicalBlueLight, MedicalBlue)
+                            if (!n.isRead) StatusPill(if (n.type == "medication_missed") "MISSED" else "NEW", MedicalBlueLight, MedicalBlue)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(n.message, fontSize = 13.sp, color = TextPrimary)
@@ -304,6 +311,43 @@ fun CaregiverDashboardScreen(
                                 Text("Mark Read")
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Missed / Not-Lifted Voice Calls for Selected Patient
+        val missedCalls = uiState.selectedPatientCallLogs.filter {
+            it.callStatus.equals("unanswered", ignoreCase = true) ||
+                it.callStatus.equals("no-answer", ignoreCase = true) ||
+                it.callStatus.equals("failed", ignoreCase = true)
+        }
+        if (selected != null && selected.consentGranted && missedCalls.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PhoneMissed, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Missed / Not Lifted Calls (${missedCalls.size})", style = MaterialTheme.typography.titleMedium, color = EmergencyRed)
+                }
+            }
+            items(missedCalls, key = { "missed_${it.id}" }) { callLog ->
+                val callTime = remember(callLog.timestampMillis) {
+                    java.text.SimpleDateFormat("hh:mm a, MMM dd", java.util.Locale.getDefault())
+                        .format(java.util.Date(callLog.timestampMillis))
+                }
+                ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(callLog.medicineName.ifBlank { "Medication Voice Call" }, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text("Ring at $callTime • Call not lifted", fontSize = 12.sp, color = TextSecondary)
+                        }
+                        StatusPill("MISSED CALL", CardWhite, EmergencyRed)
                     }
                 }
             }
@@ -324,7 +368,7 @@ fun CaregiverDashboardScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${item.medicineName} • ${item.dose}", fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${item.timing} • ${item.frequency} • ${item.durationDays} days",
+                                    "${LocalDatabaseHelper.formatTiming12Hour(item.timing)} • ${item.frequency} • ${item.durationDays} days",
                                     fontSize = 12.sp,
                                     color = TextSecondary
                                 )
@@ -456,9 +500,10 @@ fun CaregiverDashboardScreen(
     }
 
     if (showAddTabletDialog && selected != null) {
+        val context = LocalContext.current
         var medName by remember { mutableStateOf("") }
         var dose by remember { mutableStateOf("1 tablet") }
-        var timing by remember { mutableStateOf("08:00") }
+        var timing by remember { mutableStateOf("08:00 AM") }
         var frequency by remember { mutableStateOf("Once daily") }
         var durationStr by remember { mutableStateOf("7") }
         var instructions by remember { mutableStateOf("After food") }
@@ -483,9 +528,12 @@ fun CaregiverDashboardScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Daily Schedule Times (tap multiple):", fontSize = 11.sp, color = TextSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("08:00", "13:00", "18:00", "21:00", "Now").forEach { preset ->
+                    Text("Daily Schedule Times (12-Hour Format):", fontSize = 11.sp, color = TextSecondary)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("08:00 AM", "01:00 PM", "06:00 PM", "09:00 PM", "Now").forEach { preset ->
                             val currentSlots = timing.split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
                             val selectedSlot = currentSlots.contains(preset)
                             FilterChip(
@@ -497,7 +545,7 @@ fun CaregiverDashboardScreen(
                                     } else {
                                         currentSlots.remove("Now")
                                         if (selectedSlot) currentSlots.remove(preset) else currentSlots.add(preset)
-                                        val next = currentSlots.ifEmpty { mutableListOf("08:00") }
+                                        val next = currentSlots.ifEmpty { mutableListOf("08:00 AM") }
                                         timing = next.joinToString(", ")
                                         frequency = when (next.size) {
                                             1 -> "Once daily"
@@ -510,10 +558,42 @@ fun CaregiverDashboardScreen(
                             )
                         }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            val nowCal = java.util.Calendar.getInstance()
+                            TimePickerDialog(
+                                context,
+                                { _, hourOfDay, minute ->
+                                    val ampm = if (hourOfDay >= 12) "PM" else "AM"
+                                    val h12 = if (hourOfDay % 12 == 0) 12 else hourOfDay % 12
+                                    val formatted = String.format(java.util.Locale.US, "%02d:%02d %s", h12, minute, ampm)
+                                    val currentSlots = timing.split(",").map { it.trim() }
+                                        .filter { it.isNotBlank() && !it.equals("Now", ignoreCase = true) }
+                                        .toMutableList()
+                                    if (!currentSlots.contains(formatted)) currentSlots.add(formatted)
+                                    timing = currentSlots.joinToString(", ")
+                                    frequency = when (currentSlots.size) {
+                                        1 -> "Once daily"
+                                        2 -> "Twice daily"
+                                        else -> "${currentSlots.size}x daily"
+                                    }
+                                },
+                                nowCal.get(java.util.Calendar.HOUR_OF_DAY),
+                                nowCal.get(java.util.Calendar.MINUTE),
+                                false
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pick Exact 12-Hour Time (AM / PM)", fontSize = 12.sp)
+                    }
                     OutlinedTextField(
                         value = timing,
                         onValueChange = { timing = it },
-                        label = { Text("Schedule Times (comma separated)") },
+                        label = { Text("Schedule Times (e.g. 08:00 AM, 09:00 PM)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -560,7 +640,7 @@ fun CaregiverDashboardScreen(
                             ExtractedMedication(
                                 medicineName = medName.trim(),
                                 dose = dose.trim().ifBlank { "1 tablet" },
-                                timing = timing.trim().ifBlank { "08:00" },
+                                timing = timing.trim().ifBlank { "08:00 AM" },
                                 frequency = frequency.trim().ifBlank { "Daily" },
                                 durationDays = durationStr.toIntOrNull()?.coerceIn(1, 90) ?: 7,
                                 specialInstructions = instructions.trim(),

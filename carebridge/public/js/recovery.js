@@ -152,7 +152,7 @@ function renderExtractedPlan(plan) {
       </div>
       ${medications.length ? `
         <ul class="plan-med-preview-list">
-          ${medications.map(m => `<li>💊 <strong>${escapeHtml(m.medicine_name || m.name)}</strong> — ${escapeHtml(m.dose)} (${escapeHtml(m.timing)})</li>`).join('')}
+          ${medications.map(m => `<li>💊 <strong>${escapeHtml(m.medicine_name || m.name)}</strong> — ${escapeHtml(m.dose)} (${escapeHtml(typeof formatTiming12Hour === 'function' ? formatTiming12Hour(m.timing) : m.timing)})</li>`).join('')}
         </ul>
       ` : ''}
       ${warningSigns.length ? `
@@ -219,7 +219,7 @@ function renderExtractedPlan(plan) {
     checklistDiv.innerHTML = medications.map((m, idx) => `
       <label class="checkbox-item">
         <input type="checkbox" class="med-verify-checkbox" ${isVerified ? 'checked disabled' : ''} data-idx="${idx}">
-        <span>I confirm <strong>${escapeHtml(m.medicine_name || m.name)}</strong> (${escapeHtml(m.dose || '')}, ${escapeHtml(m.timing || '')}) instructions match my prescription</span>
+        <span>I confirm <strong>${escapeHtml(m.medicine_name || m.name)}</strong> (${escapeHtml(m.dose || '')}, ${escapeHtml(typeof formatTiming12Hour === 'function' && m.timing ? formatTiming12Hour(m.timing) : (m.timing || ''))}) instructions match my prescription</span>
       </label>
     `).join('');
   }
@@ -237,11 +237,14 @@ function renderExtractedPlan(plan) {
 
 function buildMedicationRowHtml(m = {}, readonly = false) {
   const ro = readonly ? 'readonly' : '';
+  const formattedTiming = typeof formatTiming12Hour === 'function' && m.timing
+    ? formatTiming12Hour(m.timing)
+    : (m.timing || '');
   return `
     <tr>
       <td><input type="text" class="form-control med-input-name" value="${escapeHtml(m.medicine_name || m.name || '')}" placeholder="Medicine name" ${ro}></td>
       <td><input type="text" class="form-control med-input-dose" value="${escapeHtml(m.dose || '')}" placeholder="1 tablet" ${ro}></td>
-      <td><input type="text" class="form-control med-input-timing" value="${escapeHtml(m.timing || '')}" placeholder="08:00,20:00" ${ro}></td>
+      <td><input type="text" class="form-control med-input-timing" value="${escapeHtml(formattedTiming)}" placeholder="08:00 AM, 08:00 PM" ${ro}></td>
       <td><input type="text" class="form-control med-input-frequency" value="${escapeHtml(m.frequency || '')}" placeholder="Twice daily" ${ro}></td>
       <td><input type="text" class="form-control med-input-duration" value="${escapeHtml(m.duration_days || m.duration || 7)}" placeholder="7" ${ro}></td>
       <td><input type="text" class="form-control med-input-instructions" value="${escapeHtml(m.special_instructions || m.instructions || '')}" placeholder="After food" ${ro}></td>
@@ -303,7 +306,7 @@ async function verifyPlanFromDetailPage(planId) {
   const medications = Array.from(rows).map(row => ({
     medicine_name: row.querySelector('.med-input-name')?.value.trim() || '',
     dose: row.querySelector('.med-input-dose')?.value.trim() || '1 tablet',
-    timing: row.querySelector('.med-input-timing')?.value.trim() || '08:00',
+    timing: row.querySelector('.med-input-timing')?.value.trim() || '08:00 AM',
     frequency: row.querySelector('.med-input-frequency')?.value.trim() || '',
     duration_days: parseInt(row.querySelector('.med-input-duration')?.value, 10) || 7,
     special_instructions: row.querySelector('.med-input-instructions')?.value.trim() || ''

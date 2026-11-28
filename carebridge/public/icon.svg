@@ -1,11 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="MediVox Logo">
   <defs>
     <linearGradient id="mvBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#115e59"/>
-      <stop offset="100%" stop-color="#0f766e"/>
+      <stop offset="0%" stop-color="#134E4A"/>
+      <stop offset="55%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="mvWave" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#CCFBF1"/>
+      <stop offset="100%" stop-color="#34D399"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#mvBg)"/>
-  <path d="M64 26v76M26 64h76" stroke="#ccfbf1" stroke-width="18" stroke-linecap="round"/>
-  <circle cx="96" cy="96" r="14" fill="#10b981"/>
+  <rect width="128" height="128" rx="30" fill="url(#mvBg)"/>
+  <circle cx="64" cy="64" r="47" fill="#14B8A6" fill-opacity="0.14"/>
+  <!-- Medical Cross -->
+  <rect x="41" y="38" width="12" height="52" rx="6" fill="#FFFFFF"/>
+  <rect x="21" y="58" width="52" height="12" rx="6" fill="#FFFFFF"/>
+  <!-- Voice Pulse Waves -->
+  <path d="M77 51 Q85 64 77 77" fill="none" stroke="#CCFBF1" stroke-width="6" stroke-linecap="round"/>
+  <path d="M88 42 Q100 64 88 86" fill="none" stroke="#6EE7B7" stroke-width="6" stroke-linecap="round"/>
+  <path d="M99 33 Q114 64 99 95" fill="none" stroke="url(#mvWave)" stroke-width="5.5" stroke-linecap="round"/>
 </svg>

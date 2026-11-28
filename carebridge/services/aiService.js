@@ -181,7 +181,7 @@ async function extractMedicalData(fileContent, fileType = 'text/plain') {
         {
           medicine_name: 'Amoxicillin 500mg',
           dose: '1 tablet',
-          timing: '08:00,14:00,20:00',
+          timing: '08:00 AM, 02:00 PM, 08:00 PM',
           frequency: 'Three times daily',
           duration_days: 7,
           special_instructions: 'Take after food',
@@ -189,7 +189,7 @@ async function extractMedicalData(fileContent, fileType = 'text/plain') {
         {
           medicine_name: 'Paracetamol 650mg',
           dose: '1 tablet',
-          timing: '08:00,20:00',
+          timing: '08:00 AM, 08:00 PM',
           frequency: 'Twice daily',
           duration_days: 5,
           special_instructions: 'Take when fever above 100°F',
@@ -197,7 +197,7 @@ async function extractMedicalData(fileContent, fileType = 'text/plain') {
         {
           medicine_name: 'Pantoprazole 40mg',
           dose: '1 tablet',
-          timing: '07:30',
+          timing: '07:30 AM',
           frequency: 'Once daily before breakfast',
           duration_days: 14,
           special_instructions: 'Take 30 minutes before food on empty stomach',
@@ -236,7 +236,7 @@ async function extractMedicalData(fileContent, fileType = 'text/plain') {
     '    {',
     '      "medicine_name": "name and strength",',
     '      "dose": "e.g. 1 tablet",',
-    '      "timing": "24-hour HH:MM comma-separated times, e.g. 08:00,20:00",',
+    '      "timing": "12-hour hh:mm AM/PM comma-separated times, e.g. 08:00 AM, 08:00 PM",',
     '      "frequency": "e.g. Twice daily",',
     '      "duration_days": 7,',
     '      "special_instructions": "e.g. Take after food"',

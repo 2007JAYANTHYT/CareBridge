@@ -68,7 +68,7 @@ object GeminiExtractor {
                 {
                   "medicine_name": "...",
                   "dose": "...",
-                  "timing": "08:00,20:00",
+                  "timing": "08:00 AM, 08:00 PM",
                   "frequency": "...",
                   "duration_days": 7,
                   "special_instructions": "..."

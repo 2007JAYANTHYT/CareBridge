@@ -23,6 +23,10 @@ function initInAppCallEngine() {
   const user = typeof getUserData === 'function' ? getUserData() : null;
   if (!token || !user || user.role !== 'patient') return;
 
+  if ('Notification' in window && Notification.permission === 'default') {
+    try { Notification.requestPermission().catch(() => {}); } catch (_) {}
+  }
+
   // Poll for due scheduled in-app reminder calls every 2 seconds
   pollActiveInAppCalls();
   if (inAppCallPollTimer) clearInterval(inAppCallPollTimer);
@@ -115,7 +119,7 @@ function openInAppMedicationCallUI(call) {
         <span class="badge badge-primary">${escapeHtml(langLabelMap[lang] || lang.toUpperCase())}</span>
       </div>
 
-      <div class="inapp-caller-avatar pulse-ring">🩺</div>
+      <div class="inapp-caller-avatar pulse-ring"><img src="/icon.svg" alt="MediVox" style="width:54px;height:54px;border-radius:14px;display:block;"></div>
       <h2 id="inAppCallTitle" class="inapp-caller-name">${escapeHtml(t('inAppCallTitle'))}</h2>
       <p id="inAppCallState" class="inapp-call-state">${escapeHtml(t('incomingCall'))}</p>
 
@@ -168,6 +172,31 @@ function openInAppMedicationCallUI(call) {
   overlay.classList.add('active');
   startRingtone();
 
+  // Mirror incoming in-app call to browser/OS Notifications & refresh bell feed
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(`MediVox Voice Call: ${medName}`, {
+        body: dose ? `Time to take ${medName} (${dose}). Tap to answer.` : `Time for ${medName}. Tap to answer.`,
+        icon: '/icon.svg',
+        tag: `medivox-call-${call.id || call.reminder_id || medName}`,
+        requireInteraction: true,
+      });
+      n.onclick = () => {
+        try { window.focus(); } catch (_) {}
+        n.close();
+      };
+    } catch (_) {}
+  }
+
+  // Auto-mark unlifted calls as Missed Call and notify Guardian after 30 seconds
+  if (window.__inAppRingTimeout) clearTimeout(window.__inAppRingTimeout);
+  window.__inAppRingTimeout = setTimeout(() => {
+    const ringingStillOpen = document.getElementById('inAppRingingControls');
+    if (activeInAppCall && ringingStillOpen && !ringingStillOpen.classList.contains('hidden')) {
+      finishInAppAsUnanswered();
+    }
+  }, 30000);
+
   document.getElementById('inAppAnswerBtn').addEventListener('click', () => answerInAppMedicationCall());
   document.getElementById('inAppDeclineBtn').addEventListener('click', () => finishInAppAsUnanswered());
   document.getElementById('inAppReplayBtn').addEventListener('click', () => {
@@ -179,6 +208,10 @@ function openInAppMedicationCallUI(call) {
 
 async function answerInAppMedicationCall() {
   if (!activeInAppCall) return;
+  if (window.__inAppRingTimeout) {
+    clearTimeout(window.__inAppRingTimeout);
+    window.__inAppRingTimeout = null;
+  }
   stopRingtone();
 
   const ringingEl = document.getElementById('inAppRingingControls');
@@ -298,6 +331,10 @@ async function finishInAppAsUnanswered() {
 }
 
 function closeInAppCallOverlay(call) {
+  if (window.__inAppRingTimeout) {
+    clearTimeout(window.__inAppRingTimeout);
+    window.__inAppRingTimeout = null;
+  }
   if (call) {
     dismissedCallSids.add(call.call_sid || String(call.id));
   }

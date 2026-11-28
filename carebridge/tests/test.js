@@ -577,12 +577,14 @@ async function testCodeConnectionAndGuardianAddTablet() {
     const tzOffset = -330;
     const dueLocalRef = new Date(Date.now() - tzOffset * 60000);
     const dueLocalDate = dueLocalRef.toISOString().slice(0, 10);
-    const dueLocalHHMM = dueLocalRef.toISOString().slice(11, 16);
+    const dueH24 = dueLocalRef.getUTCHours();
+    const dueM24 = String(dueLocalRef.getUTCMinutes()).padStart(2, '0');
+    const due12h = `${String(dueH24 % 12 || 12).padStart(2, '0')}:${dueM24} ${dueH24 >= 12 ? 'PM' : 'AM'}`;
     const dueMedRes = await request('POST', '/api/medications', {
       patient_id: patientId,
       medicine_name: 'Scheduled Vitamin D',
       dose: '1 tablet',
-      timing: dueLocalHHMM,
+      timing: due12h,
       frequency: 'Once daily',
       duration_days: 1,
       start_date: dueLocalDate,
@@ -592,8 +594,22 @@ async function testCodeConnectionAndGuardianAddTablet() {
     assert.strictEqual(dueMedRes.status, 201);
     const activeDueRes = await request('GET', `/api/calls/active/${patientId}`, null, patientToken);
     assert.strictEqual(activeDueRes.status, 200);
-    assert.ok(activeDueRes.body.medication_calls.some((c) => c.medicine_name === 'Scheduled Vitamin D'));
-    pass('Patient code connects Guardian, local-timezone scheduled call fires on time, and Google OAuth works');
+    const triggeredCall = activeDueRes.body.medication_calls.find((c) => c.medicine_name === 'Scheduled Vitamin D');
+    assert.ok(triggeredCall);
+
+    // Mark the unlifted call unanswered once and verify Guardian immediately sees missed_calls + alert
+    const markUnlifted = await request('POST', '/api/calls/in-app/respond', {
+      call_log_id: triggeredCall.id,
+      reminder_id: triggeredCall.reminder_id,
+      status: 'unanswered',
+    }, patientToken);
+    assert.strictEqual(markUnlifted.status, 200);
+    const cgMedsRes = await request('GET', `/api/caregiver/patients/${patientId}/medications`, null, guardianToken);
+    assert.strictEqual(cgMedsRes.status, 200);
+    assert.ok(Array.isArray(cgMedsRes.body.missed_calls) && cgMedsRes.body.missed_calls.length >= 1);
+    const cgAlertsRes = await request('GET', '/api/caregiver/alerts', null, caregiverToken);
+    assert.ok(cgAlertsRes.body.alerts.some((a) => a.type === 'medication_missed' && String(a.message).includes('not lifted')));
+    pass('12-hour schedule, call notifications, and Guardian missed-call tracking work end-to-end');
   } catch (err) {
     fail('Connection code & guardian add tablet', err.message);
   }

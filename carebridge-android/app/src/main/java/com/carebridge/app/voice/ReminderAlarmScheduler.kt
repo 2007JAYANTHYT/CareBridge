@@ -75,21 +75,20 @@ object ReminderAlarmScheduler {
                 }
             }
     }
-}
-
-class ReminderAlarmReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val reminderId = intent.getLongExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, -1L)
-        val medName = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_MEDICINE_NAME) ?: "Medication"
-        val dose = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_DOSE) ?: ""
-
+    fun showIncomingCallNotification(
+        context: Context,
+        reminderId: Long,
+        medicineName: String,
+        dose: String,
+        silent: Boolean = false
+    ) {
         val hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (!hasNotifPerm) return
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, reminderId)
+            putExtra(EXTRA_REMINDER_ID, reminderId)
         }
         val reqCode = ((reminderId and 0x7FFFFFFFL).toInt()).coerceAtLeast(101)
         val tapPending = PendingIntent.getActivity(
@@ -99,23 +98,49 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val ringSound = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }
-            .getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-        val notif = NotificationCompat.Builder(context, CareBridgeApp.CHANNEL_MEDICATION)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("MediVox Voice Call: $medName")
-            .setContentText(if (dose.isNotBlank()) "Time to take $medName ($dose). Tap to answer." else "Time for $medName. Tap to answer.")
+        val builder = NotificationCompat.Builder(context, CareBridgeApp.CHANNEL_MEDICATION)
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setContentTitle("MediVox Voice Call: $medicineName")
+            .setContentText(if (dose.isNotBlank()) "Time to take $medicineName ($dose). Tap to answer." else "Time for $medicineName. Tap to answer.")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setSound(ringSound)
             .setAutoCancel(true)
+            .setOngoing(true)
             .setFullScreenIntent(tapPending, true)
             .setContentIntent(tapPending)
-            .build()
+
+        if (silent) {
+            builder.setSilent(true)
+        } else {
+            val ringSound = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }
+                .getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            builder.setSound(ringSound)
+        }
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(reqCode, notif)
+            NotificationManagerCompat.from(context).notify(reqCode, builder.build())
         }
+    }
+
+    fun cancelCallNotification(context: Context, reminderId: Long) {
+        val reqCode = ((reminderId and 0x7FFFFFFFL).toInt()).coerceAtLeast(101)
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(reqCode)
+        }
+    }
+}
+
+class ReminderAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val reminderId = intent.getLongExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, -1L)
+        val medName = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_MEDICINE_NAME) ?: "Medication"
+        val dose = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_DOSE) ?: ""
+        ReminderAlarmScheduler.showIncomingCallNotification(
+            context = context,
+            reminderId = reminderId,
+            medicineName = medName,
+            dose = dose,
+            silent = false
+        )
     }
 }
