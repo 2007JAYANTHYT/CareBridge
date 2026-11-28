@@ -303,7 +303,13 @@ class SupabaseApi {
             }
             patchRest("profiles?id=eq.${user.id}", patchPayload, token)
 
-            val metaPayload = JSONObject().put("data", JSONObject().put("role", newRole.value))
+            val metaPayload = JSONObject().put(
+                "data",
+                JSONObject().apply {
+                    put("role", newRole.value)
+                    put("role_confirmed", true)
+                }
+            )
             val req = Request.Builder()
                 .url("${baseUrl()}/auth/v1/user")
                 .addHeader("apikey", anonKey())
@@ -313,7 +319,7 @@ class SupabaseApi {
                 .build()
             runCatching { client.newCall(req).execute().close() }
         }
-        user.copy(role = newRole, connectionCode = resolvedCode)
+        user.copy(role = newRole, connectionCode = resolvedCode, roleConfirmed = true)
     }
 
     suspend fun completeOAuthCallback(
@@ -366,13 +372,16 @@ class SupabaseApi {
             throw IllegalStateException("Google Sign-In did not return user ID")
         }
         val userEmail = userObj.optString("email", "")
+        val oauthMeta = userObj.optJSONObject("user_metadata") ?: JSONObject()
+        val confirmedRole = oauthMeta.optBoolean("role_confirmed", false)
         ensureProfile(
             userId = userId,
             fallbackEmail = userEmail,
             userObj = userObj,
             token = token,
             preferredRole = defaultRole,
-            preferredLanguage = defaultLanguage
+            preferredLanguage = defaultLanguage,
+            roleConfirmed = confirmedRole
         )
     }
 
@@ -409,7 +418,8 @@ class SupabaseApi {
         preferredRole: UserRole? = null,
         preferredLanguage: AppLanguage? = null,
         fallbackName: String = "",
-        fallbackPhone: String = ""
+        fallbackPhone: String = "",
+        roleConfirmed: Boolean = true
     ): UserProfile {
         val meta = userObj.optJSONObject("user_metadata") ?: JSONObject()
         val resolvedEmail = userObj.optString("email", fallbackEmail).ifBlank { fallbackEmail }.lowercase()
@@ -457,7 +467,8 @@ class SupabaseApi {
             bloodGroup = profile.optString("blood_group", "O+"),
             allergies = profile.optString("allergies", "None"),
             connectionCode = resolvedCode,
-            accessToken = token
+            accessToken = token,
+            roleConfirmed = roleConfirmed
         )
     }
 

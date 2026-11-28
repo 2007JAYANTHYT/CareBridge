@@ -81,7 +81,9 @@ class CareBridgeRepository(context: Context) {
         val role = UserRole.from(authPrefs.getString("pending_oauth_role", UserRole.PATIENT.value))
         val lang = AppLanguage.from(authPrefs.getString("pending_oauth_lang", AppLanguage.EN.code))
         authPrefs.edit().remove("pending_pkce_verifier").apply()
-        supabase.completeOAuthCallback(callbackUri, verifier, role, lang)
+        val profile = supabase.completeOAuthCallback(callbackUri, verifier, role, lang)
+        val locallyConfirmed = authPrefs.getBoolean("role_confirmed_${profile.id}", false)
+        profile.copy(roleConfirmed = profile.roleConfirmed || locallyConfirmed)
     }
 
     suspend fun isGoogleProviderEnabled(): Boolean = withContext(Dispatchers.IO) {
@@ -90,11 +92,13 @@ class CareBridgeRepository(context: Context) {
     }
 
     suspend fun updateUserRole(user: UserProfile, role: UserRole): UserProfile = withContext(Dispatchers.IO) {
-        if (isCloudMode) {
+        val updated = if (isCloudMode) {
             supabase.updateUserRole(user, role)
         } else {
-            user.copy(role = role)
+            user.copy(role = role, roleConfirmed = true)
         }
+        authPrefs.edit().putBoolean("role_confirmed_${updated.id}", true).apply()
+        updated
     }
 
     suspend fun loginLocalGoogleDemo(role: UserRole, language: AppLanguage): UserProfile = withContext(Dispatchers.IO) {

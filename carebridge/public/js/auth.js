@@ -163,7 +163,18 @@ async function handleGoogleOAuthCallback() {
     });
 
     window.history.replaceState({}, document.title, window.location.pathname);
-    openGoogleRolePopup(data);
+    if (data.needsRoleSelection) {
+      openGoogleRolePopup(data);
+    } else {
+      const finalUser = data.user || data;
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('userData', JSON.stringify(finalUser));
+      if (finalUser.preferred_language) {
+        setLanguage(finalUser.preferred_language);
+      }
+      showToast(data.message || t('loginSuccess'), 'success');
+      setTimeout(() => redirectByRole(finalUser.role || 'patient'), 200);
+    }
   } catch (err) {
     window.history.replaceState({}, document.title, window.location.pathname);
     showFormError(err.message || 'Google Sign-In failed', 'login');

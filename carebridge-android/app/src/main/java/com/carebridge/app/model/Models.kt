@@ -32,7 +32,8 @@ data class UserProfile(
     val bloodGroup: String = "O+",
     val allergies: String = "None",
     val connectionCode: String = "",
-    val accessToken: String = ""
+    val accessToken: String = "",
+    val roleConfirmed: Boolean = true
 )
 
 data class EmergencyContact(

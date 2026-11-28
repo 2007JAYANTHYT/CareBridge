@@ -4,10 +4,12 @@ services:
     runtime: node
     rootDir: carebridge
     plan: free
-    buildCommand: npm install --no-audit --no-fund
+    buildCommand: npm install --omit=dev --no-audit --no-fund
     startCommand: node server.js
     healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: "22.14.0"
       - key: NODE_ENV
         value: production
       - key: IN_APP_CALL_MODE

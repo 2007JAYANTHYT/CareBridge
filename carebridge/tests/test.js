@@ -570,6 +570,9 @@ async function testCodeConnectionAndGuardianAddTablet() {
     const roleSwitchRes = await request('POST', '/api/auth/google/role', { role: 'caregiver' }, postGoogleRoleUser.body.token);
     assert.strictEqual(roleSwitchRes.status, 200);
     assert.strictEqual(roleSwitchRes.body.user.role, 'caregiver');
+    const savedRow = db.prepare('SELECT role, role_confirmed FROM users WHERE id = ?').get(postGoogleRoleUser.body.user.id);
+    assert.strictEqual(savedRow.role, 'caregiver');
+    assert.strictEqual(savedRow.role_confirmed, 1);
     pass('Patient code connects Guardian, sets call language & schedule, and Google OAuth + Role selection work');
   } catch (err) {
     fail('Connection code & guardian add tablet', err.message);

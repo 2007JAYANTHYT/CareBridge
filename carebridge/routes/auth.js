@@ -24,7 +24,7 @@ function base64Url(buf) {
   return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function findOrCreateLocalOAuthUser({ email, name, phone = null, role = 'patient', preferredLanguage = 'en' }) {
+function findOrCreateLocalOAuthUser({ email, name, phone = null, role = 'patient', preferredLanguage = 'en', roleConfirmed = false }) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   if (!normalizedEmail) {
     throw new Error('Account email is required');
@@ -41,9 +41,9 @@ function findOrCreateLocalOAuthUser({ email, name, phone = null, role = 'patient
 
     const newUserId = db.transaction(() => {
       const uRes = db.prepare(
-        `INSERT INTO users (email, password_hash, role, name, phone, preferred_language)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      ).run(normalizedEmail, dummyHash, safeRole, safeName, phone, safeLang);
+        `INSERT INTO users (email, password_hash, role, name, phone, preferred_language, role_confirmed)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(normalizedEmail, dummyHash, safeRole, safeName, phone, safeLang, roleConfirmed ? 1 : 0);
       const userId = uRes.lastInsertRowid;
       if (safeRole === 'patient') {
         db.prepare(
@@ -473,6 +473,7 @@ router.post('/google/session', async (req, res) => {
     }
 
     const meta = supaUser.user_metadata || {};
+    const metaRoleConfirmed = Boolean(meta.role_confirmed);
     await ensureSupabaseProfile({
       userObj: supaUser,
       accessToken,
@@ -487,14 +488,20 @@ router.post('/google/session', async (req, res) => {
       phone: meta.phone || supaUser.phone || null,
       role: meta.role || role,
       preferredLanguage: meta.preferred_language || preferred_language,
+      roleConfirmed: metaRoleConfirmed,
     });
+
+    const roleAlreadySaved = metaRoleConfirmed || Boolean(localUser && localUser.role_confirmed === 1);
+    if (metaRoleConfirmed && localUser && localUser.role_confirmed !== 1) {
+      db.prepare('UPDATE users SET role_confirmed = 1 WHERE id = ?').run(localUser.id);
+    }
 
     const userProfile = getUserProfileWithRoleDetails(localUser.id);
     const token = signUserToken(userProfile);
 
     return res.json({
       message: 'Signed in with Google successfully',
-      needsRoleSelection: true,
+      needsRoleSelection: !roleAlreadySaved,
       token,
       user: userProfile,
       supabaseAccessToken: accessToken,
@@ -524,7 +531,7 @@ router.post('/google/role', authenticateToken, async (req, res) => {
 
     let resolvedConnectionCode = null;
     db.transaction(() => {
-      db.prepare('UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(
+      db.prepare('UPDATE users SET role = ?, role_confirmed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(
         requestedRole,
         req.user.id
       );
@@ -575,7 +582,7 @@ router.post('/google/role', authenticateToken, async (req, res) => {
             Authorization: `Bearer ${supabaseAccessToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ data: { role: requestedRole } }),
+          body: JSON.stringify({ data: { role: requestedRole, role_confirmed: true } }),
         });
       } catch (_) {
         // Non-fatal Supabase role sync

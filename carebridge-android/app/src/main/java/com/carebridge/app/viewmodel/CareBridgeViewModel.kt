@@ -261,13 +261,31 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching { repo.completeOAuthCallback(callbackUri) }
                 .onSuccess { user ->
-                    _uiState.update {
-                        it.copy(
-                            pendingGoogleUser = user,
-                            language = user.preferredLanguage,
-                            otpPendingEmail = null,
-                            isLoading = false
-                        )
+                    if (!user.roleConfirmed) {
+                        _uiState.update {
+                            it.copy(
+                                pendingGoogleUser = user,
+                                language = user.preferredLanguage,
+                                otpPendingEmail = null,
+                                isLoading = false
+                            )
+                        }
+                    } else {
+                        val s = Strings.forLang(user.preferredLanguage)
+                        val roleLabel = if (user.role == UserRole.CAREGIVER) s.roleCaregiver else s.rolePatient
+                        val defaultTab = if (user.role == UserRole.CAREGIVER) MainTab.CAREGIVER else MainTab.DASHBOARD
+                        _uiState.update {
+                            it.copy(
+                                user = user,
+                                pendingGoogleUser = null,
+                                language = user.preferredLanguage,
+                                activeTab = defaultTab,
+                                otpPendingEmail = null,
+                                isLoading = false,
+                                statusMessage = "Signed in as $roleLabel (${user.name})"
+                            )
+                        }
+                        refreshAll()
                     }
                 }
                 .onFailure { err ->

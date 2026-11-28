@@ -159,6 +159,11 @@ function generateConnectionCode() {
  * run cleanly against pre-existing SQLite databases.
  */
 function ensureColumnMigrations() {
+  const userCols = db.prepare('PRAGMA table_info(users)').all();
+  if (!userCols.some((c) => c.name === 'role_confirmed')) {
+    db.exec('ALTER TABLE users ADD COLUMN role_confirmed INTEGER NOT NULL DEFAULT 1');
+  }
+
   const cols = db.prepare('PRAGMA table_info(patients)').all();
   const hasCode = cols.some((c) => c.name === 'connection_code');
   if (!hasCode) {
