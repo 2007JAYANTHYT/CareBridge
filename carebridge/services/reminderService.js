@@ -235,7 +235,7 @@ function startReminderScheduler() {
       processDueReminders().catch((err) => {
         console.error('[ReminderService] Fast check error:', err.message);
       });
-    }, 10000);
+    }, 5000);
     if (typeof fastPollInterval.unref === 'function') {
       fastPollInterval.unref();
     }

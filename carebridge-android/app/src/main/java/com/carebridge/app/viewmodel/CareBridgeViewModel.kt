@@ -21,6 +21,8 @@ import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.*
 import com.carebridge.app.voice.ReminderAlarmScheduler
 import com.carebridge.app.voice.VoiceAssistantManager
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -123,7 +125,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             while (true) {
                 val user = _uiState.value.user
                 if (user != null && user.role == UserRole.PATIENT) {
-                    if (tick > 0 && tick % 4 == 0) {
+                    if (tick % 5 == 0 && (tick > 0 || _uiState.value.reminders.isEmpty())) {
                         runCatching { repo.getReminders(user) }.onSuccess { latest ->
                             _uiState.update { it.copy(reminders = latest) }
                             ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), latest)
@@ -144,7 +146,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     tick += 1
                 }
-                delay(5000)
+                delay(1000)
             }
         }
     }
@@ -429,44 +431,59 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         val user = _uiState.value.user ?: return
         viewModelScope.launch {
             if (user.role == UserRole.PATIENT) {
-                val schedule = runCatching { repo.getMedicationSchedule(user) }.getOrDefault(emptyList())
-                val reminders = runCatching { repo.getReminders(user) }.getOrDefault(emptyList())
-                val calls = runCatching { repo.getCallLogs(user) }.getOrDefault(emptyList())
-                val contacts = runCatching { repo.getEmergencyContacts(user) }.getOrDefault(emptyList())
-                val plan = runCatching { repo.getLatestRecoveryPlan(user) }.getOrNull()
-                val emergencies = runCatching { repo.getEmergencyEvents(user) }.getOrDefault(emptyList())
-                val notifications = runCatching { repo.getNotifications(user) }.getOrDefault(emptyList())
-                val caregivers = runCatching { repo.getCaregiversForPatient(user) }.getOrDefault(emptyList())
+                coroutineScope {
+                    val scheduleDef = async { runCatching { repo.getMedicationSchedule(user) }.getOrDefault(emptyList()) }
+                    val remindersDef = async { runCatching { repo.getReminders(user) }.getOrDefault(emptyList()) }
+                    val callsDef = async { runCatching { repo.getCallLogs(user) }.getOrDefault(emptyList()) }
+                    val contactsDef = async { runCatching { repo.getEmergencyContacts(user) }.getOrDefault(emptyList()) }
+                    val planDef = async { runCatching { repo.getLatestRecoveryPlan(user) }.getOrNull() }
+                    val emergenciesDef = async { runCatching { repo.getEmergencyEvents(user) }.getOrDefault(emptyList()) }
+                    val notificationsDef = async { runCatching { repo.getNotifications(user) }.getOrDefault(emptyList()) }
+                    val caregiversDef = async { runCatching { repo.getCaregiversForPatient(user) }.getOrDefault(emptyList()) }
 
-                ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), reminders)
+                    val schedule = scheduleDef.await()
+                    val reminders = remindersDef.await()
+                    val calls = callsDef.await()
+                    val contacts = contactsDef.await()
+                    val plan = planDef.await()
+                    val emergencies = emergenciesDef.await()
+                    val notifications = notificationsDef.await()
+                    val caregivers = caregiversDef.await()
 
-                _uiState.update {
-                    it.copy(
-                        medicationSchedule = schedule,
-                        reminders = reminders,
-                        callLogs = calls,
-                        contacts = contacts,
-                        latestPlan = plan,
-                        emergencyEvents = emergencies,
-                        notifications = notifications,
-                        linkedCaregivers = caregivers
-                    )
+                    ReminderAlarmScheduler.scheduleUpcomingAlarms(getApplication(), reminders)
+
+                    _uiState.update {
+                        it.copy(
+                            medicationSchedule = schedule,
+                            reminders = reminders,
+                            callLogs = calls,
+                            contacts = contacts,
+                            latestPlan = plan,
+                            emergencyEvents = emergencies,
+                            notifications = notifications,
+                            linkedCaregivers = caregivers
+                        )
+                    }
                 }
             } else {
-                val patients = runCatching { repo.getPatientsForCaregiver(user) }.getOrDefault(emptyList())
-                val notifications = runCatching { repo.getNotifications(user) }.getOrDefault(emptyList())
-                val currentSel = _uiState.value.selectedCaregiverPatient?.let { prev ->
-                    patients.firstOrNull { it.patientId == prev.patientId }
-                } ?: patients.firstOrNull()
+                coroutineScope {
+                    val patientsDef = async { runCatching { repo.getPatientsForCaregiver(user) }.getOrDefault(emptyList()) }
+                    val notificationsDef = async { runCatching { repo.getNotifications(user) }.getOrDefault(emptyList()) }
+                    val patients = patientsDef.await()
+                    val notifications = notificationsDef.await()
+                    val currentSel = _uiState.value.selectedCaregiverPatient?.let { prev ->
+                        patients.firstOrNull { it.patientId == prev.patientId }
+                    } ?: patients.firstOrNull()
 
-                _uiState.update {
-                    it.copy(
-                        caregiverPatients = patients,
-                        selectedCaregiverPatient = currentSel,
-                        notifications = notifications
-                    )
+                    _uiState.update {
+                        it.copy(
+                            caregiverPatients = patients,
+                            selectedCaregiverPatient = currentSel,
+                            notifications = notifications
+                        )
+                    }
+                    currentSel?.let { loadCaregiverPatientDetail(it) }
                 }
-                currentSel?.let { loadCaregiverPatientDetail(it) }
             }
         }
     }
@@ -489,17 +506,23 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
-        val schedule = runCatching { repo.getMedicationSchedule(user, link.patientId) }.getOrDefault(emptyList())
-        val meds = runCatching { repo.getReminders(user, link.patientId) }.getOrDefault(emptyList())
-        val emergencies = runCatching { repo.getEmergencyEvents(user, link.patientId) }.getOrDefault(emptyList())
-        val plan = runCatching { repo.getLatestRecoveryPlan(user, link.patientId) }.getOrNull()
-        _uiState.update {
-            it.copy(
-                selectedPatientSchedule = schedule,
-                selectedPatientReminders = meds,
-                selectedPatientEmergencies = emergencies,
-                selectedPatientPlan = plan
-            )
+        coroutineScope {
+            val scheduleDef = async { runCatching { repo.getMedicationSchedule(user, link.patientId) }.getOrDefault(emptyList()) }
+            val medsDef = async { runCatching { repo.getReminders(user, link.patientId) }.getOrDefault(emptyList()) }
+            val emergenciesDef = async { runCatching { repo.getEmergencyEvents(user, link.patientId) }.getOrDefault(emptyList()) }
+            val planDef = async { runCatching { repo.getLatestRecoveryPlan(user, link.patientId) }.getOrNull() }
+            val schedule = scheduleDef.await()
+            val meds = medsDef.await()
+            val emergencies = emergenciesDef.await()
+            val plan = planDef.await()
+            _uiState.update {
+                it.copy(
+                    selectedPatientSchedule = schedule,
+                    selectedPatientReminders = meds,
+                    selectedPatientEmergencies = emergencies,
+                    selectedPatientPlan = plan
+                )
+            }
         }
     }
 

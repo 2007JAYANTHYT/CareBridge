@@ -23,10 +23,17 @@ function initInAppCallEngine() {
   const user = typeof getUserData === 'function' ? getUserData() : null;
   if (!token || !user || user.role !== 'patient') return;
 
-  // Poll for due scheduled in-app reminder calls every 5 seconds
+  // Poll for due scheduled in-app reminder calls every 2 seconds
   pollActiveInAppCalls();
   if (inAppCallPollTimer) clearInterval(inAppCallPollTimer);
-  inAppCallPollTimer = setInterval(pollActiveInAppCalls, 5000);
+  inAppCallPollTimer = setInterval(pollActiveInAppCalls, 2000);
+
+  if (!window.__medivoxVisibilityPollBound) {
+    window.__medivoxVisibilityPollBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') pollActiveInAppCalls();
+    });
+  }
 }
 
 async function pollActiveInAppCalls() {
@@ -416,10 +423,12 @@ function selectCleanSpeechVoice(bcp47 = 'en-IN') {
     const name = (v.name || '').toLowerCase();
     if (lang === targetLower) score += 35;
     else if (lang.endsWith('-in') || lang.endsWith('-us') || lang.endsWith('-gb')) score += 15;
-    if (name.includes('natural') || name.includes('neural') || name.includes('online')) score += 30;
-    if (name.includes('google')) score += 25;
-    if (name.includes('microsoft') || name.includes('aria') || name.includes('neerja')) score += 20;
-    if (v.localService) score += 8;
+    // Prefer local low-latency voices so speech starts immediately without network stream lag
+    if (v.localService) score += 35;
+    if (name.includes('online') || name.includes('cloud')) score -= 25;
+    if (v.localService && (name.includes('natural') || name.includes('neural'))) score += 15;
+    if (name.includes('google')) score += 18;
+    if (name.includes('microsoft') || name.includes('aria') || name.includes('neerja')) score += 15;
     if (name.includes('espeak')) score -= 40;
     return score;
   };

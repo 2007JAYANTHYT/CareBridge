@@ -161,14 +161,15 @@ class VoiceAssistantManager(context: Context) {
                 val countryLower = v.locale?.country.orEmpty().lowercase()
                 if (countryLower == targetCountry) score += 35
                 else if (countryLower == "in" || countryLower == "us" || countryLower == "gb") score += 15
-                if (!v.isNetworkConnectionRequired) score += 20
+                // Strongly prefer on-device offline voices so speech begins immediately without cloud buffering lag
+                if (!v.isNetworkConnectionRequired) score += 60 else score -= 50
                 score += when {
                     v.quality >= Voice.QUALITY_VERY_HIGH -> 30
                     v.quality >= Voice.QUALITY_HIGH -> 20
                     v.quality >= Voice.QUALITY_NORMAL -> 10
                     else -> 0
                 }
-                if (nameLower.contains("natural") || nameLower.contains("neural") || nameLower.contains("wavenet")) score += 15
+                if (!v.isNetworkConnectionRequired && (nameLower.contains("natural") || nameLower.contains("neural"))) score += 10
                 if (nameLower.contains("espeak") || nameLower.contains("pico")) score -= 40
                 score
             }
