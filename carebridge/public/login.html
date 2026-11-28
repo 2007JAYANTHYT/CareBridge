@@ -88,6 +88,17 @@
 
           <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn" data-i18n="btn_login">Login</button>
 
+          <div class="auth-divider" style="display:flex; align-items:center; gap:10px; margin:14px 0; color:var(--text-light); font-size:0.85rem;">
+            <span style="flex:1; height:1px; background:#e2e8f0;"></span>
+            <span>OR</span>
+            <span style="flex:1; height:1px; background:#e2e8f0;"></span>
+          </div>
+
+          <button type="button" class="btn btn-outline btn-block google-signin-btn" id="googleLoginBtn" style="display:flex; align-items:center; justify-content:center; gap:10px; background:#fff; color:#1f2937; border-color:#cbd5e1;">
+            <strong style="color:#4285F4; font-size:1.05rem;">G</strong>
+            <span>Continue with Google</span>
+          </button>
+
           <p class="auth-switch">
             <span data-i18n="no_account_text">Don't have an account?</span>
             <a href="#register" id="switchToRegisterLink" class="auth-switch-link" data-i18n="link_register">Register</a>
@@ -191,6 +202,17 @@
 
           <button type="submit" class="btn btn-primary btn-block" id="registerSubmitBtn" data-i18n="btn_create_account">Create Account</button>
 
+          <div class="auth-divider" style="display:flex; align-items:center; gap:10px; margin:14px 0; color:var(--text-light); font-size:0.85rem;">
+            <span style="flex:1; height:1px; background:#e2e8f0;"></span>
+            <span>OR</span>
+            <span style="flex:1; height:1px; background:#e2e8f0;"></span>
+          </div>
+
+          <button type="button" class="btn btn-outline btn-block google-signin-btn" id="googleRegisterBtn" style="display:flex; align-items:center; justify-content:center; gap:10px; background:#fff; color:#1f2937; border-color:#cbd5e1;">
+            <strong style="color:#4285F4; font-size:1.05rem;">G</strong>
+            <span>Continue with Google</span>
+          </button>
+
           <p class="auth-switch">
             <span data-i18n="have_account_text">Already have an account?</span>
             <a href="#login" id="switchToLoginLink" class="auth-switch-link" data-i18n="link_login">Login</a>
@@ -199,6 +221,28 @@
       </section>
     </div>
   </main>
+
+  <div id="googleRoleModal" class="role-popup-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="googleRoleTitle">
+    <div class="role-popup-dialog">
+      <div class="role-popup-badge" aria-hidden="true">🩺</div>
+      <div id="googleRoleUserPill" class="role-popup-user-pill">Signed in with Google</div>
+      <h2 id="googleRoleTitle" style="margin:0 0 0.35rem; font-size:1.35rem;">Are you a Patient or Guardian?</h2>
+      <p style="margin:0; color:var(--text-light); font-size:0.92rem;">Choose how you will use MediVox</p>
+      <div class="role-choice-grid">
+        <button type="button" class="role-choice-card" data-google-role="patient">
+          <span class="role-choice-icon" aria-hidden="true">💊</span>
+          <span class="role-choice-title">I am a Patient</span>
+          <span class="role-choice-desc">Receive AI voice medicine calls, view schedule &amp; trigger SOS</span>
+        </button>
+        <button type="button" class="role-choice-card guardian" data-google-role="caregiver">
+          <span class="role-choice-icon" aria-hidden="true">🛡️</span>
+          <span class="role-choice-title">I am a Guardian</span>
+          <span class="role-choice-desc">Connect with patient code, add tablets &amp; choose call language</span>
+        </button>
+      </div>
+      <p id="googleRoleStatus" style="margin:1rem 0 0; min-height:1.25rem; font-size:0.88rem; color:var(--primary); font-weight:600;"></p>
+    </div>
+  </div>
 
   <script src="/js/translations.js"></script>
   <script src="/js/app.js"></script>

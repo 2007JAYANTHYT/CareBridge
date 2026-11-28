@@ -213,6 +213,79 @@ router.post('/link-patient', authenticateToken, (req, res) => {
   }
 });
 
+/**
+ * POST /api/caregiver/link-by-code
+ * Connect a Guardian/Caregiver to a Patient immediately using the Patient's shared 6-char connection code.
+ */
+router.post('/link-by-code', authenticateToken, (req, res) => {
+  try {
+    const caregiver = getOwnCaregiver(req.user.id);
+    if (!caregiver) {
+      return res.status(403).json({ error: 'Caregiver / Guardian profile required' });
+    }
+
+    const rawCode = req.body.code || req.body.connectionCode || '';
+    const normalizedCode = String(rawCode).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const relationship = String(req.body.relationship || 'Family Guardian').trim() || 'Family Guardian';
+
+    if (normalizedCode.length < 4) {
+      return res.status(400).json({ error: 'Please enter a valid 6-character patient connection code' });
+    }
+
+    const patient = db
+      .prepare(
+        `SELECT p.id, p.user_id, u.name, u.email
+         FROM patients p JOIN users u ON p.user_id = u.id
+         WHERE UPPER(p.connection_code) = ?`
+      )
+      .get(normalizedCode);
+
+    if (!patient) {
+      return res.status(404).json({ error: 'No patient found with connection code ' + normalizedCode });
+    }
+
+    db.transaction(() => {
+      const existing = db
+        .prepare('SELECT * FROM caregiver_relationships WHERE caregiver_id = ? AND patient_id = ?')
+        .get(caregiver.id, patient.id);
+
+      if (existing) {
+        db.prepare(`UPDATE caregiver_relationships SET status = 'active', relationship = ? WHERE id = ?`)
+          .run(relationship, existing.id);
+      } else {
+        db.prepare(
+          `INSERT INTO caregiver_relationships (caregiver_id, patient_id, relationship, is_primary, status)
+           VALUES (?, ?, ?, 1, 'active')`
+        ).run(caregiver.id, patient.id, relationship);
+      }
+
+      db.prepare(
+        `INSERT INTO consent_records (patient_id, caregiver_id, consent_type, granted, granted_at)
+         VALUES (?, ?, 'data_sharing', 1, CURRENT_TIMESTAMP)`
+      ).run(patient.id, caregiver.id);
+
+      const cgUser = db.prepare('SELECT name, email FROM users WHERE id = ?').get(req.user.id);
+      db.prepare(
+        `INSERT INTO notifications (user_id, type, title, message, related_event_type, related_event_id)
+         VALUES (?, 'consent_request', ?, ?, 'caregiver_relationship', ?)`
+      ).run(
+        patient.user_id,
+        'Guardian Connected via Code',
+        `${cgUser ? cgUser.name : 'Your guardian'} (${relationship}) connected using your MediVox code and can now add tablets & monitor alerts.`,
+        caregiver.id
+      );
+    })();
+
+    return res.status(201).json({
+      message: `Connected to ${patient.name} instantly! You can now add tablets and view schedules.`,
+      patient: { id: patient.id, name: patient.name, email: patient.email },
+    });
+  } catch (err) {
+    console.error('Link patient by code error:', err);
+    return res.status(500).json({ error: 'Failed to connect using code' });
+  }
+});
+
 router.post('/consent', authenticateToken, (req, res) => {
   try {
     const patient = getOwnPatient(req.user.id);
@@ -395,18 +468,67 @@ router.get('/patients/:patientId/medications', authenticateToken, (req, res) => 
     const schedule = db
       .prepare(
         `SELECT r.*, m.medicine_name, m.dose, m.timing, m.special_instructions,
+                COALESCE(r.call_language, m.call_language, u.preferred_language, 'en') AS call_language,
                 (SELECT MAX(ended_at) FROM medication_call_logs WHERE reminder_id = r.id AND patient_response = 'taken') AS takenAt
          FROM medication_reminders r
          JOIN medications m ON r.medication_id = m.id
-         WHERE r.patient_id = ? AND date(r.scheduled_time) = date(?)
+         JOIN patients p ON r.patient_id = p.id
+         JOIN users u ON p.user_id = u.id
+         WHERE r.patient_id = ? AND m.is_active = 1 AND date(r.scheduled_time) = date(?)
          ORDER BY datetime(r.scheduled_time) ASC`
       )
       .all(patientId, targetDate);
 
-    return res.json({ schedule, medications: schedule });
+    const activeMedications = db
+      .prepare(
+        `SELECT m.*
+         FROM medications m
+         WHERE m.patient_id = ? AND m.is_active = 1
+         ORDER BY m.id DESC`
+      )
+      .all(patientId);
+
+    const patientUser = db
+      .prepare('SELECT u.preferred_language FROM patients p JOIN users u ON p.user_id = u.id WHERE p.id = ?')
+      .get(patientId);
+
+    return res.json({
+      schedule,
+      medications: schedule,
+      active_medications: activeMedications,
+      patient_call_language: (patientUser && patientUser.preferred_language) || 'en',
+    });
   } catch (err) {
     console.error('Get patient medications for caregiver error:', err);
     return res.status(500).json({ error: 'Failed to fetch patient medication schedule' });
+  }
+});
+
+router.put('/patients/:patientId/call-language', authenticateToken, (req, res) => {
+  try {
+    const patientId = parseInt(req.params.patientId, 10);
+    const caregiver = getOwnCaregiver(req.user.id);
+    if (!caregiver) return res.status(403).json({ error: 'Caregiver profile required' });
+
+    const access = hasCaregiverConsent(caregiver.id, patientId);
+    if (!access.authorized) return res.status(403).json({ error: 'Not linked to this patient' });
+    if (!access.consented) return res.status(403).json({ error: 'Patient consent required' });
+
+    const rawLang = String(req.body.language || req.body.call_language || 'en').trim().toLowerCase().slice(0, 2);
+    if (!['en', 'te', 'hi', 'kn'].includes(rawLang)) {
+      return res.status(400).json({ error: 'Supported languages: en, te, hi, kn' });
+    }
+
+    const patient = db.prepare('SELECT user_id FROM patients WHERE id = ?').get(patientId);
+    if (!patient) return res.status(404).json({ error: 'Patient not found' });
+
+    db.prepare('UPDATE users SET preferred_language = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(rawLang, patient.user_id);
+
+    return res.json({ message: 'Patient call language updated', call_language: rawLang });
+  } catch (err) {
+    console.error('Update patient call language error:', err);
+    return res.status(500).json({ error: 'Failed to update call language' });
   }
 });
 

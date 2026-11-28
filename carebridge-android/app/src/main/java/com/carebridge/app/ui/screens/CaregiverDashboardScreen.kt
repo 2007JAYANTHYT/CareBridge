@@ -1,11 +1,17 @@
 package com.carebridge.app.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
@@ -17,7 +23,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.AdherenceSummary
+import com.carebridge.app.model.AppLanguage
 import com.carebridge.app.model.CaregiverPatientLink
+import com.carebridge.app.model.ExtractedMedication
+import com.carebridge.app.model.RecoveryPlan
 import com.carebridge.app.ui.components.StatusPill
 import com.carebridge.app.ui.components.statusColors
 import com.carebridge.app.ui.theme.*
@@ -28,15 +37,30 @@ fun CaregiverDashboardScreen(
     uiState: CareBridgeUiState,
     onSelectPatient: (CaregiverPatientLink) -> Unit,
     onLinkPatient: (String) -> Unit,
+    onLinkPatientByCode: (String, String) -> Unit,
+    onAddTablet: (String, ExtractedMedication) -> Unit,
+    onUpdateMedCallLanguage: (Long, AppLanguage) -> Unit,
+    onRemoveMedicine: (Long) -> Unit,
+    onUploadPatientRx: (Uri?, String) -> Unit,
+    onVerifyPatientPlan: (RecoveryPlan) -> Unit,
     onAcknowledgeEmergency: (Long) -> Unit,
     onResolveEmergency: (Long, String) -> Unit,
     onMarkNotificationRead: (Long) -> Unit
 ) {
     val s = Strings.forLang(uiState.language)
     var showLinkDialog by remember { mutableStateOf(false) }
+    var showAddTabletDialog by remember { mutableStateOf(false) }
     var resolvingEventId by remember { mutableStateOf<Long?>(null) }
 
     val selected = uiState.selectedCaregiverPatient
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val pId = selected?.patientId
+        if (uri != null && pId != null) {
+            onUploadPatientRx(uri, pId)
+        }
+    }
     val adherence = remember(uiState.selectedPatientReminders) {
         val list = uiState.selectedPatientReminders
         AdherenceSummary(
@@ -74,7 +98,10 @@ fun CaregiverDashboardScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     if (uiState.caregiverPatients.isEmpty()) {
-                        Text("No patients linked yet. Tap '${s.linkPatient}' and enter the patient's email.", color = TextSecondary)
+                        Text(
+                            "No patients connected yet. Tap '${s.linkPatient}' and enter their 6-character code or email.",
+                            color = TextSecondary
+                        )
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             uiState.caregiverPatients.forEach { link ->
@@ -84,6 +111,57 @@ fun CaregiverDashboardScreen(
                                     label = { Text(link.patientName.ifBlank { link.patientEmail }) }
                                 )
                             }
+                        }
+                    }
+
+                    if (selected != null && selected.consentGranted) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { showAddTabletDialog = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(s.addTablet, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { docPickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Upload Rx", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unverified Extracted Plan for Connected Patient
+        val pendingPlan = uiState.selectedPatientPlan
+        if (selected != null && selected.consentGranted && pendingPlan != null && !pendingPlan.verified) {
+            item {
+                ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MedicalBlueLight)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Uploaded Rx Ready to Verify (${pendingPlan.medications.size} meds)", fontWeight = FontWeight.Bold, color = MedicalBlue)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        pendingPlan.medications.forEach { m ->
+                            Text("• ${m.medicineName} (${m.dose}) — ${m.timing}", fontSize = 12.sp, color = TextPrimary)
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { onVerifyPatientPlan(pendingPlan) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen)
+                        ) {
+                            Text("Verify & Schedule Tablets for ${selected.patientName}")
                         }
                     }
                 }
@@ -231,11 +309,62 @@ fun CaregiverDashboardScreen(
             }
         }
 
-        // Patient's Today Schedule
+        // Patient's Persistent Medicine Schedule (with AI Call Language & Remove controls)
+        if (selected != null && selected.consentGranted && uiState.selectedPatientSchedule.isNotEmpty()) {
+            item { Text("Medicine Schedule (${uiState.selectedPatientSchedule.size})", style = MaterialTheme.typography.titleMedium) }
+            items(uiState.selectedPatientSchedule, key = { "sched_${it.id}" }) { item ->
+                var langExpanded by remember { mutableStateOf(false) }
+                ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${item.medicineName} • ${item.dose}", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${item.timing} • ${item.frequency} • ${item.durationDays} days",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
+                                )
+                                if (item.specialInstructions.isNotBlank()) {
+                                    Text(item.specialInstructions, fontSize = 12.sp, color = MedicalBlue)
+                                }
+                            }
+                            IconButton(onClick = { onRemoveMedicine(item.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remove medicine", tint = EmergencyRed)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box {
+                            AssistChip(
+                                onClick = { langExpanded = true },
+                                label = { Text("AI Call Language: ${item.callLanguage.nativeName}", fontSize = 12.sp) }
+                            )
+                            DropdownMenu(expanded = langExpanded, onDismissRequest = { langExpanded = false }) {
+                                AppLanguage.entries.forEach { langOpt ->
+                                    DropdownMenuItem(
+                                        text = { Text("${langOpt.nativeName} (${langOpt.code.uppercase()})") },
+                                        onClick = {
+                                            langExpanded = false
+                                            onUpdateMedCallLanguage(item.id, langOpt)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Patient's Scheduled Dose Reminders
         if (selected != null && selected.consentGranted && uiState.selectedPatientReminders.isNotEmpty()) {
             item { Text(s.todaysMeds, style = MaterialTheme.typography.titleMedium) }
             items(uiState.selectedPatientReminders, key = { it.id }) { rem ->
                 val (bg, fg) = statusColors(rem.status)
+                val callLangLabel = AppLanguage.from(rem.callLanguage).nativeName
                 ElevatedCard(shape = RoundedCornerShape(12.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
                     Row(
                         modifier = Modifier
@@ -244,9 +373,13 @@ fun CaregiverDashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(rem.medicineName, fontWeight = FontWeight.Bold)
-                            Text("${rem.dose}${rem.patientResponse?.let { " • Patient: $it" } ?: ""}", fontSize = 12.sp, color = TextSecondary)
+                            Text(
+                                "${rem.dose} • Call: $callLangLabel${rem.patientResponse?.let { " • Patient: $it" } ?: ""}",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
                         }
                         StatusPill(rem.status.uppercase(), bg, fg)
                     }
@@ -256,26 +389,190 @@ fun CaregiverDashboardScreen(
     }
 
     if (showLinkDialog) {
+        var useCodeTab by remember { mutableStateOf(true) }
+        var patientCode by remember { mutableStateOf("") }
+        var relation by remember { mutableStateOf("Family Guardian") }
         var email by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showLinkDialog = false },
-            title = { Text("Link Patient Account") },
+            title = { Text(s.linkPatient) },
             text = {
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Patient Email") },
-                    singleLine = true
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = useCodeTab,
+                            onClick = { useCodeTab = true },
+                            label = { Text("Code (Instant)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = !useCodeTab,
+                            onClick = { useCodeTab = false },
+                            label = { Text("By Email") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (useCodeTab) {
+                        OutlinedTextField(
+                            value = patientCode,
+                            onValueChange = { patientCode = it.uppercase() },
+                            label = { Text(s.enterPatientCode) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = relation,
+                            onValueChange = { relation = it },
+                            label = { Text("Relationship (e.g. Son, Daughter)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("Patient Email") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = {
-                    if (email.isNotBlank()) onLinkPatient(email.trim())
-                    showLinkDialog = false
-                }) { Text("Send Request") }
+                    if (useCodeTab && patientCode.isNotBlank()) {
+                        onLinkPatientByCode(patientCode.trim(), relation.trim())
+                        showLinkDialog = false
+                    } else if (!useCodeTab && email.isNotBlank()) {
+                        onLinkPatient(email.trim())
+                        showLinkDialog = false
+                    }
+                }) { Text(if (useCodeTab) s.connectWithCode else "Send Request") }
             },
             dismissButton = {
                 TextButton(onClick = { showLinkDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showAddTabletDialog && selected != null) {
+        var medName by remember { mutableStateOf("") }
+        var dose by remember { mutableStateOf("1 tablet") }
+        var timing by remember { mutableStateOf("08:00") }
+        var frequency by remember { mutableStateOf("Once daily") }
+        var durationStr by remember { mutableStateOf("7") }
+        var instructions by remember { mutableStateOf("After food") }
+        var callLanguage by remember { mutableStateOf(selected.preferredLanguage) }
+        AlertDialog(
+            onDismissRequest = { showAddTabletDialog = false },
+            title = { Text("Add Medicine for ${selected.patientName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = medName,
+                        onValueChange = { medName = it },
+                        label = { Text("Medicine / Tablet Name") },
+                        placeholder = { Text("e.g. Metformin 500mg") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = dose,
+                        onValueChange = { dose = it },
+                        label = { Text("Dose") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Daily Schedule Times (tap multiple):", fontSize = 11.sp, color = TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("08:00", "13:00", "18:00", "21:00", "Now").forEach { preset ->
+                            val currentSlots = timing.split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+                            val selectedSlot = currentSlots.contains(preset)
+                            FilterChip(
+                                selected = selectedSlot,
+                                onClick = {
+                                    if (preset == "Now") {
+                                        timing = "Now"
+                                        frequency = "Once now"
+                                    } else {
+                                        currentSlots.remove("Now")
+                                        if (selectedSlot) currentSlots.remove(preset) else currentSlots.add(preset)
+                                        val next = currentSlots.ifEmpty { mutableListOf("08:00") }
+                                        timing = next.joinToString(", ")
+                                        frequency = when (next.size) {
+                                            1 -> "Once daily"
+                                            2 -> "Twice daily"
+                                            else -> "${next.size}x daily"
+                                        }
+                                    }
+                                },
+                                label = { Text(preset, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = timing,
+                        onValueChange = { timing = it },
+                        label = { Text("Schedule Times (comma separated)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("AI Voice Call Language:", fontSize = 11.sp, color = TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppLanguage.entries.forEach { langOpt ->
+                            FilterChip(
+                                selected = callLanguage == langOpt,
+                                onClick = { callLanguage = langOpt },
+                                label = { Text(langOpt.nativeName, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = frequency,
+                            onValueChange = { frequency = it },
+                            label = { Text("Frequency") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = durationStr,
+                            onValueChange = { durationStr = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Days") },
+                            singleLine = true,
+                            modifier = Modifier.width(80.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = instructions,
+                        onValueChange = { instructions = it },
+                        label = { Text("Instructions") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (medName.isNotBlank()) {
+                        onAddTablet(
+                            selected.patientId,
+                            ExtractedMedication(
+                                medicineName = medName.trim(),
+                                dose = dose.trim().ifBlank { "1 tablet" },
+                                timing = timing.trim().ifBlank { "08:00" },
+                                frequency = frequency.trim().ifBlank { "Daily" },
+                                durationDays = durationStr.toIntOrNull()?.coerceIn(1, 90) ?: 7,
+                                specialInstructions = instructions.trim(),
+                                callLanguage = callLanguage.code
+                            )
+                        )
+                        showAddTabletDialog = false
+                    }
+                }) { Text("Save Schedule") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddTabletDialog = false }) { Text("Cancel") }
             }
         )
     }

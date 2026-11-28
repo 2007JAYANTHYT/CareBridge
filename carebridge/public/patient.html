@@ -224,6 +224,15 @@
           <div class="section-card-header">
             <h2 class="section-card-title" data-i18n="caregiverConsentTitle">Connected Caregivers &amp; Consent</h2>
           </div>
+          <div class="alert alert-info mb-2" style="flex-direction:column; align-items:flex-start;">
+            <strong data-i18n="patientConnectionCodeTitle">Guardian Connection Code</strong>
+            <small class="text-light" data-i18n="shareCodeHint">Share this 6-digit code with your Guardian so they can connect, add tablets, and view alerts.</small>
+            <div class="flex gap-1 mt-1" style="align-items:center; width:100%;">
+              <strong id="patientConnectionCodeDisplay" style="font-size:1.35rem; letter-spacing:3px; padding:6px 12px; background:#fff; border-radius:8px; border:1px solid #cbd5e1;">------</strong>
+              <button type="button" class="btn btn-sm btn-primary" id="copyConnectionCodeBtn" data-i18n="copyCode">Copy</button>
+              <button type="button" class="btn btn-sm btn-outline" id="regenConnectionCodeBtn" data-i18n="regenerateCode">New Code</button>
+            </div>
+          </div>
           <form id="grantCaregiverConsentForm" class="mb-2">
             <div class="form-group mb-1">
               <label for="caregiverEmailInput" class="form-label" data-i18n="linkCaregiverLabel">Authorize Caregiver Email</label>

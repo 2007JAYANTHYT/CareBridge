@@ -36,7 +36,15 @@ Supabase provides a **100% free tier** (500 MB PostgreSQL, 50k monthly Auth user
    SUPABASE_ANON_KEY=your_anon_public_key
    GEMINI_API_KEY=optional_gemini_key_for_real_pdf_ocr
    ```
-5. Click **Sync Project with Gradle Files** and **Run ▶** in Android Studio. The banner on Login will switch to **"Connected to Free Supabase Cloud"**.
+5. **Enable Email OTP & Google Login in Supabase Dashboard**:
+   - **Redirect URL**: Go to **Authentication → URL Configuration → Redirect URLs** and add:
+     `com.medivox.app://login-callback`
+   - **Email Login (Password + 6-digit OTP)**: Go to **Authentication → Providers → Email** (enabled by default). *(Tip: If you keep "Confirm email" on, include `{{ .Token }}` in the Magic Link / Confirm Signup email templates so users can enter the 6-digit code inside MediVox's Email OTP tab.)*
+   - **Google Login**:
+     1. In **Google Cloud Console → APIs & Services → Credentials**, create an **OAuth 2.0 Client ID (Web application)** and add this **Authorized redirect URI**:
+        `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`
+     2. Copy the Google **Client ID** and **Client Secret** into **Supabase Dashboard → Authentication → Providers → Google** and toggle Google **Enabled**.
+6. Click **Sync Project with Gradle Files** and **Run ▶** in Android Studio. The banner on Login will switch to **"Connected to Free Supabase Cloud"**.
 
 ---
 

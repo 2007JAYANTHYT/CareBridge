@@ -14,7 +14,7 @@ import java.util.UUID
  * on Android even before Supabase credentials are configured.
  */
 class LocalDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "carebridge_local.db", null, 1) {
+    SQLiteOpenHelper(context, "carebridge_local.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -27,7 +27,23 @@ class LocalDatabaseHelper(context: Context) :
                 phone TEXT,
                 preferred_language TEXT NOT NULL DEFAULT 'en',
                 blood_group TEXT DEFAULT 'O+',
-                allergies TEXT DEFAULT 'None'
+                allergies TEXT DEFAULT 'None',
+                connection_code TEXT
+            )
+        """)
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS medications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recovery_plan_id INTEGER,
+                patient_id TEXT NOT NULL,
+                medicine_name TEXT NOT NULL,
+                dose TEXT NOT NULL,
+                timing TEXT NOT NULL,
+                frequency TEXT,
+                duration_days INTEGER NOT NULL DEFAULT 7,
+                special_instructions TEXT,
+                call_language TEXT NOT NULL DEFAULT 'en',
+                is_active INTEGER NOT NULL DEFAULT 1
             )
         """)
         db.execSQL("""
@@ -74,6 +90,7 @@ class LocalDatabaseHelper(context: Context) :
                 medicine_name TEXT NOT NULL,
                 dose TEXT NOT NULL,
                 special_instructions TEXT,
+                call_language TEXT NOT NULL DEFAULT 'en',
                 scheduled_time INTEGER NOT NULL,
                 window_end INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
@@ -134,39 +151,32 @@ class LocalDatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Keep data on version 1
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE profiles ADD COLUMN connection_code TEXT") }
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS medications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    recovery_plan_id INTEGER,
+                    patient_id TEXT NOT NULL,
+                    medicine_name TEXT NOT NULL,
+                    dose TEXT NOT NULL,
+                    timing TEXT NOT NULL,
+                    frequency TEXT,
+                    duration_days INTEGER NOT NULL DEFAULT 7,
+                    special_instructions TEXT,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                )
+            """)
+            db.execSQL("UPDATE profiles SET connection_code = 'MVX742' WHERE id = 'demo-patient-1' AND (connection_code IS NULL OR connection_code = '')")
+        }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE medications ADD COLUMN call_language TEXT NOT NULL DEFAULT 'en'") }
+            runCatching { db.execSQL("ALTER TABLE medication_reminders ADD COLUMN call_language TEXT NOT NULL DEFAULT 'en'") }
+        }
     }
 
     private fun seedDefaultDemoAccounts(db: SQLiteDatabase) {
-        val patientId = "demo-patient-1"
-        val caregiverId = "demo-caregiver-1"
-
-        db.execSQL("""
-            INSERT OR IGNORE INTO profiles (id, email, password, role, name, phone, preferred_language, blood_group, allergies)
-            VALUES ('$patientId', 'patient@medivox.demo', 'demo1234', 'patient', 'Rajesh Kumar', '+919876543210', 'en', 'B+', 'Penicillin')
-        """)
-        db.execSQL("""
-            INSERT OR IGNORE INTO profiles (id, email, password, role, name, phone, preferred_language, blood_group, allergies)
-            VALUES ('$caregiverId', 'caregiver@medivox.demo', 'demo1234', 'caregiver', 'Priya Sharma', '+919876543211', 'en', 'O+', 'None')
-        """)
-        db.execSQL("""
-            INSERT OR IGNORE INTO caregiver_relationships (caregiver_id, patient_id, relationship, status, consent_granted)
-            VALUES ('$caregiverId', '$patientId', 'Daughter', 'active', 1)
-        """)
-        db.execSQL("""
-            INSERT OR IGNORE INTO emergency_contacts (id, patient_id, name, phone, relationship, priority)
-            VALUES (1, '$patientId', 'Suresh Kumar', '+919876543212', 'Son', 1),
-                   (2, '$patientId', 'Priya Sharma', '+919876543211', 'Daughter', 2)
-        """)
-
-        val now = System.currentTimeMillis()
-        val windowEnd = now + 2 * 60 * 60 * 1000L
-        db.execSQL("""
-            INSERT OR IGNORE INTO medication_reminders (id, medication_id, patient_id, medicine_name, dose, special_instructions, scheduled_time, window_end, status, retry_count)
-            VALUES (1, 1, '$patientId', 'Amoxicillin 500mg', '1 tablet', 'Take after food', $now, $windowEnd, 'pending', 0),
-                   (2, 2, '$patientId', 'Pantoprazole 40mg', '1 tablet', '30 min before breakfast', ${now - 3600000}, $windowEnd, 'completed', 0),
-                   (3, 3, '$patientId', 'Paracetamol 650mg', '1 tablet', 'If fever > 100F', ${now + 3600000}, ${windowEnd + 3600000}, 'pending', 0)
-        """)
+        // Users register or authenticate via Supabase / Create Account with their own credentials.
     }
 
     fun registerUser(email: String, password: String, name: String, phone: String, role: UserRole, lang: AppLanguage): UserProfile {
@@ -177,6 +187,7 @@ class LocalDatabaseHelper(context: Context) :
         if (exists) throw IllegalArgumentException("An account with this email already exists")
 
         val id = UUID.randomUUID().toString()
+        val code = if (role == UserRole.PATIENT) SupabaseAuthHelper.generateConnectionCode() else ""
         val cv = ContentValues().apply {
             put("id", id)
             put("email", email.trim().lowercase())
@@ -185,9 +196,62 @@ class LocalDatabaseHelper(context: Context) :
             put("name", name.trim())
             put("phone", phone.trim())
             put("preferred_language", lang.code)
+            if (code.isNotBlank()) put("connection_code", code)
         }
         db.insertOrThrow("profiles", null, cv)
-        return UserProfile(id = id, email = email.trim().lowercase(), name = name.trim(), phone = phone.trim(), role = role, preferredLanguage = lang)
+        return UserProfile(id = id, email = email.trim().lowercase(), name = name.trim(), phone = phone.trim(), role = role, preferredLanguage = lang, connectionCode = code)
+    }
+
+    fun findOrCreateOAuthOrOtpUser(email: String, name: String, role: UserRole, lang: AppLanguage): UserProfile {
+        val cleanEmail = email.trim().lowercase()
+        val db = writableDatabase
+        val c = db.rawQuery("SELECT * FROM profiles WHERE LOWER(email) = LOWER(?)", arrayOf(cleanEmail))
+        c.use {
+            if (it.moveToFirst()) {
+                val uId = it.getString(it.getColumnIndexOrThrow("id"))
+                val uRole = UserRole.from(it.getString(it.getColumnIndexOrThrow("role")))
+                val colIdx = it.getColumnIndex("connection_code")
+                var code = if (colIdx >= 0) it.getString(colIdx) ?: "" else ""
+                if (uRole == UserRole.PATIENT && code.isBlank()) {
+                    code = SupabaseAuthHelper.generateConnectionCode()
+                    writableDatabase.update("profiles", ContentValues().apply { put("connection_code", code) }, "id = ?", arrayOf(uId))
+                }
+                return UserProfile(
+                    id = uId,
+                    email = it.getString(it.getColumnIndexOrThrow("email")),
+                    name = it.getString(it.getColumnIndexOrThrow("name")),
+                    phone = it.getString(it.getColumnIndexOrThrow("phone")) ?: "",
+                    role = uRole,
+                    preferredLanguage = AppLanguage.from(it.getString(it.getColumnIndexOrThrow("preferred_language"))),
+                    bloodGroup = it.getString(it.getColumnIndexOrThrow("blood_group")) ?: "O+",
+                    allergies = it.getString(it.getColumnIndexOrThrow("allergies")) ?: "None",
+                    connectionCode = code
+                )
+            }
+        }
+        val id = UUID.randomUUID().toString()
+        val resolvedName = name.trim().ifBlank { cleanEmail.substringBefore("@") }.ifBlank { "MediVox User" }
+        val code = if (role == UserRole.PATIENT) SupabaseAuthHelper.generateConnectionCode() else ""
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("email", cleanEmail)
+            put("password", UUID.randomUUID().toString())
+            put("role", role.value)
+            put("name", resolvedName)
+            put("phone", "")
+            put("preferred_language", lang.code)
+            if (code.isNotBlank()) put("connection_code", code)
+        }
+        db.insertOrThrow("profiles", null, cv)
+        return UserProfile(
+            id = id,
+            email = cleanEmail,
+            name = resolvedName,
+            phone = "",
+            role = role,
+            preferredLanguage = lang,
+            connectionCode = code
+        )
     }
 
     fun loginUser(email: String, password: String): UserProfile {
@@ -195,15 +259,24 @@ class LocalDatabaseHelper(context: Context) :
         val c = db.rawQuery("SELECT * FROM profiles WHERE LOWER(email) = LOWER(?) AND password = ?", arrayOf(email.trim(), password))
         c.use {
             if (!it.moveToFirst()) throw IllegalArgumentException("Invalid email or password")
+            val uId = it.getString(it.getColumnIndexOrThrow("id"))
+            val uRole = UserRole.from(it.getString(it.getColumnIndexOrThrow("role")))
+            val colIdx = it.getColumnIndex("connection_code")
+            var code = if (colIdx >= 0) it.getString(colIdx) ?: "" else ""
+            if (uRole == UserRole.PATIENT && code.isBlank()) {
+                code = SupabaseAuthHelper.generateConnectionCode()
+                writableDatabase.update("profiles", ContentValues().apply { put("connection_code", code) }, "id = ?", arrayOf(uId))
+            }
             return UserProfile(
-                id = it.getString(it.getColumnIndexOrThrow("id")),
+                id = uId,
                 email = it.getString(it.getColumnIndexOrThrow("email")),
                 name = it.getString(it.getColumnIndexOrThrow("name")),
                 phone = it.getString(it.getColumnIndexOrThrow("phone")) ?: "",
-                role = UserRole.from(it.getString(it.getColumnIndexOrThrow("role"))),
+                role = uRole,
                 preferredLanguage = AppLanguage.from(it.getString(it.getColumnIndexOrThrow("preferred_language"))),
                 bloodGroup = it.getString(it.getColumnIndexOrThrow("blood_group")) ?: "O+",
-                allergies = it.getString(it.getColumnIndexOrThrow("allergies")) ?: "None"
+                allergies = it.getString(it.getColumnIndexOrThrow("allergies")) ?: "None",
+                connectionCode = code
             )
         }
     }
@@ -375,6 +448,8 @@ class LocalDatabaseHelper(context: Context) :
         )
         c.use {
             while (it.moveToNext()) {
+                val langCol = it.getColumnIndex("call_language")
+                val langVal = if (langCol >= 0) it.getString(langCol) ?: "en" else "en"
                 list.add(
                     MedicationReminder(
                         id = it.getLong(it.getColumnIndexOrThrow("id")),
@@ -383,6 +458,7 @@ class LocalDatabaseHelper(context: Context) :
                         medicineName = it.getString(it.getColumnIndexOrThrow("medicine_name")),
                         dose = it.getString(it.getColumnIndexOrThrow("dose")),
                         specialInstructions = it.getString(it.getColumnIndexOrThrow("special_instructions")) ?: "",
+                        callLanguage = langVal,
                         scheduledTimeMillis = it.getLong(it.getColumnIndexOrThrow("scheduled_time")),
                         windowEndMillis = it.getLong(it.getColumnIndexOrThrow("window_end")),
                         status = it.getString(it.getColumnIndexOrThrow("status")),
@@ -683,5 +759,250 @@ class LocalDatabaseHelper(context: Context) :
             "Caregiver Access Request",
             "A caregiver requested access to your MediVox recovery plan. Grant consent under Connected Caregivers."
         )
+    }
+
+    fun regenerateConnectionCode(patientId: String): String {
+        val code = SupabaseAuthHelper.generateConnectionCode()
+        writableDatabase.update(
+            "profiles",
+            ContentValues().apply { put("connection_code", code) },
+            "id = ?",
+            arrayOf(patientId)
+        )
+        return code
+    }
+
+    fun linkPatientByConnectionCode(
+        caregiverId: String,
+        caregiverName: String,
+        rawCode: String,
+        relationship: String = "Family Guardian"
+    ): CaregiverPatientLink {
+        val normalized = SupabaseAuthHelper.normalizeConnectionCode(rawCode)
+        if (normalized.length < 4) {
+            throw IllegalArgumentException("Please enter a valid 6-character connection code")
+        }
+        val c = readableDatabase.rawQuery(
+            "SELECT * FROM profiles WHERE UPPER(connection_code) = ? AND role = 'patient'",
+            arrayOf(normalized)
+        )
+        val link = c.use {
+            if (!it.moveToFirst()) {
+                throw IllegalArgumentException("No patient found with connection code $normalized")
+            }
+            val pId = it.getString(it.getColumnIndexOrThrow("id"))
+            val pName = it.getString(it.getColumnIndexOrThrow("name"))
+            val pEmail = it.getString(it.getColumnIndexOrThrow("email"))
+            val pPhone = it.getString(it.getColumnIndexOrThrow("phone")) ?: ""
+            val bg = it.getString(it.getColumnIndexOrThrow("blood_group")) ?: "O+"
+            val allergies = it.getString(it.getColumnIndexOrThrow("allergies")) ?: "None"
+
+            val cv = ContentValues().apply {
+                put("caregiver_id", caregiverId)
+                put("patient_id", pId)
+                put("relationship", relationship.ifBlank { "Family Guardian" })
+                put("status", "active")
+                put("consent_granted", 1)
+            }
+            val relId = writableDatabase.insertWithOnConflict(
+                "caregiver_relationships",
+                null,
+                cv,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            createNotification(
+                pId,
+                "consent_request",
+                "Guardian Connected via Code",
+                "$caregiverName (${relationship.ifBlank { "Guardian" }}) connected with your code and can now help manage tablets & alerts."
+            )
+            CaregiverPatientLink(
+                relationshipId = relId,
+                patientId = pId,
+                patientName = pName,
+                patientEmail = pEmail,
+                patientPhone = pPhone,
+                bloodGroup = bg,
+                allergies = allergies,
+                caregiverId = caregiverId,
+                relationship = relationship.ifBlank { "Family Guardian" },
+                status = "active",
+                consentGranted = true
+            )
+        }
+        return link
+    }
+
+    fun addMedicationForPatient(patientId: String, med: ExtractedMedication): MedicationReminder {
+        val db = writableDatabase
+        val cleanName = med.medicineName.trim()
+        val cleanDose = med.dose.trim().ifBlank { "1 tablet" }
+        val cleanTiming = med.timing.trim().ifBlank { "08:00" }
+        val cleanFreq = med.frequency.trim().ifBlank { "Daily" }
+        val cleanInstr = med.specialInstructions.trim()
+        val callLang = AppLanguage.from(med.callLanguage).code
+        val days = med.durationDays.coerceIn(1, 90)
+
+        val medCv = ContentValues().apply {
+            put("patient_id", patientId)
+            put("medicine_name", cleanName)
+            put("dose", cleanDose)
+            put("timing", cleanTiming)
+            put("frequency", cleanFreq)
+            put("duration_days", days)
+            put("special_instructions", cleanInstr)
+            put("call_language", callLang)
+            put("is_active", 1)
+        }
+        val medId = db.insertOrThrow("medications", null, medCv)
+        val now = System.currentTimeMillis()
+        val slotTimes = computeScheduleTimestamps(cleanTiming, days, now)
+
+        var firstReminder: MedicationReminder? = null
+        slotTimes.forEach { sched ->
+            val winEnd = maxOf(sched, now) + 2 * 60 * 60 * 1000L
+            val remCv = ContentValues().apply {
+                put("medication_id", medId)
+                put("patient_id", patientId)
+                put("medicine_name", cleanName)
+                put("dose", cleanDose)
+                put("special_instructions", cleanInstr)
+                put("call_language", callLang)
+                put("scheduled_time", sched)
+                put("window_end", winEnd)
+                put("status", "pending")
+                put("retry_count", 0)
+            }
+            val remId = db.insertOrThrow("medication_reminders", null, remCv)
+            if (firstReminder == null) {
+                firstReminder = MedicationReminder(
+                    id = remId,
+                    medicationId = medId,
+                    patientId = patientId,
+                    medicineName = cleanName,
+                    dose = cleanDose,
+                    specialInstructions = cleanInstr,
+                    callLanguage = callLang,
+                    scheduledTimeMillis = sched,
+                    windowEndMillis = winEnd
+                )
+            }
+        }
+        return firstReminder ?: MedicationReminder(
+            medicationId = medId,
+            patientId = patientId,
+            medicineName = cleanName,
+            dose = cleanDose,
+            specialInstructions = cleanInstr,
+            callLanguage = callLang,
+            scheduledTimeMillis = now,
+            windowEndMillis = now + 7200000L
+        )
+    }
+
+    fun getMedicationsSchedule(patientId: String): List<MedicationScheduleItem> {
+        val list = mutableListOf<MedicationScheduleItem>()
+        val c = readableDatabase.rawQuery(
+            "SELECT * FROM medications WHERE patient_id = ? AND is_active = 1 ORDER BY id DESC",
+            arrayOf(patientId)
+        )
+        c.use {
+            while (it.moveToNext()) {
+                val langCol = it.getColumnIndex("call_language")
+                val langCode = if (langCol >= 0) it.getString(langCol) ?: "en" else "en"
+                list.add(
+                    MedicationScheduleItem(
+                        id = it.getLong(it.getColumnIndexOrThrow("id")),
+                        patientId = it.getString(it.getColumnIndexOrThrow("patient_id")),
+                        medicineName = it.getString(it.getColumnIndexOrThrow("medicine_name")),
+                        dose = it.getString(it.getColumnIndexOrThrow("dose")),
+                        timing = it.getString(it.getColumnIndexOrThrow("timing")),
+                        frequency = it.getString(it.getColumnIndexOrThrow("frequency")) ?: "Daily",
+                        durationDays = it.getInt(it.getColumnIndexOrThrow("duration_days")),
+                        specialInstructions = it.getString(it.getColumnIndexOrThrow("special_instructions")) ?: "",
+                        callLanguage = AppLanguage.from(langCode),
+                        isActive = it.getInt(it.getColumnIndexOrThrow("is_active")) == 1
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun updateMedicationCallLanguage(medicationId: Long, callLang: AppLanguage) {
+        val cv = ContentValues().apply { put("call_language", callLang.code) }
+        writableDatabase.update("medications", cv, "id = ?", arrayOf(medicationId.toString()))
+        writableDatabase.update(
+            "medication_reminders",
+            cv,
+            "medication_id = ? AND status IN ('pending', 'snoozed')",
+            arrayOf(medicationId.toString())
+        )
+    }
+
+    fun deactivateMedicationSchedule(medicationId: Long) {
+        writableDatabase.update(
+            "medications",
+            ContentValues().apply { put("is_active", 0) },
+            "id = ?",
+            arrayOf(medicationId.toString())
+        )
+        writableDatabase.update(
+            "medication_reminders",
+            ContentValues().apply { put("status", "cancelled") },
+            "medication_id = ? AND status IN ('pending', 'snoozed')",
+            arrayOf(medicationId.toString())
+        )
+    }
+
+    companion object {
+        fun computeScheduleTimestamps(
+            timing: String,
+            durationDays: Int,
+            nowMillis: Long = System.currentTimeMillis()
+        ): List<Long> {
+            val parts = timing.split(",", ";").map { it.trim() }.filter { it.isNotBlank() }
+                .ifEmpty { listOf("08:00") }
+            val days = durationDays.coerceIn(1, 14)
+            val result = mutableListOf<Long>()
+
+            for (dayOffset in 0 until days) {
+                for (slot in parts) {
+                    val lower = slot.lowercase()
+                    if (lower.contains("now") || lower.contains("immediate")) {
+                        if (dayOffset == 0) result.add(nowMillis)
+                        continue
+                    }
+                    val cal = java.util.Calendar.getInstance().apply {
+                        timeInMillis = nowMillis
+                        add(java.util.Calendar.DAY_OF_YEAR, dayOffset)
+                        set(java.util.Calendar.SECOND, 0)
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    val match = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?").find(lower)
+                    if (match != null) {
+                        var h = match.groupValues[1].toIntOrNull() ?: 8
+                        val m = match.groupValues[2].toIntOrNull() ?: 0
+                        val mer = match.groupValues[3]
+                        if (mer == "pm" && h < 12) h += 12
+                        if (mer == "am" && h == 12) h = 0
+                        cal.set(java.util.Calendar.HOUR_OF_DAY, h.coerceIn(0, 23))
+                        cal.set(java.util.Calendar.MINUTE, m.coerceIn(0, 59))
+                    } else {
+                        val presetHour = when {
+                            lower.contains("morning") || lower.contains("breakfast") -> 8
+                            lower.contains("afternoon") || lower.contains("lunch") -> 13
+                            lower.contains("evening") -> 18
+                            lower.contains("night") || lower.contains("bed") -> 21
+                            else -> 9
+                        }
+                        cal.set(java.util.Calendar.HOUR_OF_DAY, presetHour)
+                        cal.set(java.util.Calendar.MINUTE, 0)
+                    }
+                    result.add(cal.timeInMillis)
+                }
+            }
+            return if (result.isEmpty()) listOf(nowMillis) else result.distinct().sorted()
+        }
     }
 }

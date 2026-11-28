@@ -3,9 +3,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function initAuthPage() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const hasOAuthReturn = Boolean(
+    urlParams.get('code') ||
+    urlParams.get('error') ||
+    hashParams.get('access_token') ||
+    hashParams.get('error')
+  );
+
   const token = localStorage.getItem('token');
   const existingUser = typeof getUserData === 'function' ? getUserData() : null;
-  if (token && existingUser && window.location.pathname.includes('login')) {
+  if (token && existingUser && window.location.pathname.includes('login') && !hasOAuthReturn) {
     redirectByRole(existingUser.role);
     return;
   }
@@ -13,10 +22,151 @@ function initAuthPage() {
   setupAuthTabs();
   setupAuthForms();
   setupRoleFieldsToggle();
+  setupGoogleAuth();
+  setupGoogleRolePopup();
+  handleGoogleOAuthCallback();
 
-  const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get('tab') === 'register' || window.location.hash === '#register') {
     switchAuthTab('register');
+  }
+}
+
+let pendingGoogleAuthState = null;
+
+function setupGoogleAuth() {
+  const buttons = [
+    document.getElementById('googleLoginBtn'),
+    document.getElementById('googleRegisterBtn')
+  ].filter(Boolean);
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      clearFormError();
+      const preferred_language = typeof getCurrentLanguage === 'function' ? getCurrentLanguage() : 'en';
+
+      try {
+        setButtonLoading(btn, true);
+        const res = await fetch(
+          `/api/auth/google/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
+        );
+        const data = await res.json();
+        if (!res.ok || !data.url) {
+          throw new Error((data && data.error) || 'Google Sign-In is unavailable');
+        }
+        if (data.providerEnabled === false) {
+          throw new Error('Google Sign-In is linked to Supabase, but the Google provider still needs to be enabled in Supabase Authentication -> Providers -> Google.');
+        }
+        sessionStorage.setItem('medivox_pkce_verifier', data.codeVerifier || '');
+        sessionStorage.setItem('medivox_oauth_lang', preferred_language);
+        window.location.href = data.url;
+      } catch (err) {
+        setButtonLoading(btn, false);
+        showFormError(err.message || 'Could not start Google Sign-In', 'login');
+      }
+    });
+  });
+}
+
+function setupGoogleRolePopup() {
+  const modal = document.getElementById('googleRoleModal');
+  if (!modal) return;
+  modal.querySelectorAll('[data-google-role]').forEach((cardBtn) => {
+    cardBtn.addEventListener('click', () => {
+      const selectedRole = cardBtn.getAttribute('data-google-role');
+      confirmGoogleRoleSelection(selectedRole);
+    });
+  });
+}
+
+function openGoogleRolePopup(sessionPayload) {
+  pendingGoogleAuthState = sessionPayload;
+  const modal = document.getElementById('googleRoleModal');
+  const userPill = document.getElementById('googleRoleUserPill');
+  if (userPill && sessionPayload.user) {
+    userPill.textContent = sessionPayload.user.email || sessionPayload.user.name || 'Signed in with Google';
+  }
+  if (!modal) {
+    redirectByRole((sessionPayload.user && sessionPayload.user.role) || 'patient');
+    return;
+  }
+  modal.classList.remove('hidden');
+}
+
+async function confirmGoogleRoleSelection(selectedRole) {
+  if (!pendingGoogleAuthState) return;
+  const modal = document.getElementById('googleRoleModal');
+  const statusEl = document.getElementById('googleRoleStatus');
+  const cards = modal ? Array.from(modal.querySelectorAll('[data-google-role]')) : [];
+  cards.forEach((c) => { c.disabled = true; });
+  if (statusEl) {
+    statusEl.textContent = selectedRole === 'caregiver'
+      ? 'Setting up Guardian dashboard...'
+      : 'Setting up Patient dashboard...';
+  }
+
+  try {
+    const res = await fetch('/api/auth/google/role', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${pendingGoogleAuthState.token}`
+      },
+      body: JSON.stringify({
+        role: selectedRole,
+        supabaseAccessToken: pendingGoogleAuthState.supabaseAccessToken || '',
+        supabaseUserId: pendingGoogleAuthState.supabaseUserId || ''
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.token) {
+      throw new Error((data && data.error) || 'Failed to save role');
+    }
+    const finalUser = data.user || pendingGoogleAuthState.user;
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('userData', JSON.stringify(finalUser));
+    if (finalUser.preferred_language) {
+      setLanguage(finalUser.preferred_language);
+    }
+    if (modal) modal.classList.add('hidden');
+    pendingGoogleAuthState = null;
+    showToast(data.message || t('loginSuccess'), 'success');
+    setTimeout(() => redirectByRole(finalUser.role || selectedRole), 260);
+  } catch (err) {
+    cards.forEach((c) => { c.disabled = false; });
+    if (statusEl) statusEl.textContent = err.message || 'Could not update role. Try again.';
+  }
+}
+
+async function handleGoogleOAuthCallback() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const oauthError = urlParams.get('error_description') || urlParams.get('error') || hashParams.get('error_description') || hashParams.get('error');
+  const code = urlParams.get('code');
+  const accessToken = hashParams.get('access_token');
+
+  if (oauthError) {
+    showFormError(`Google Sign-In error: ${oauthError}`, 'login');
+    window.history.replaceState({}, document.title, window.location.pathname);
+    return;
+  }
+
+  if (!code && !accessToken) return;
+
+  try {
+    const code_verifier = sessionStorage.getItem('medivox_pkce_verifier') || '';
+    const preferred_language = sessionStorage.getItem('medivox_oauth_lang') || 'en';
+    sessionStorage.removeItem('medivox_pkce_verifier');
+
+    const data = await apiCall('/api/auth/google/session', {
+      method: 'POST',
+      body: JSON.stringify({ code, code_verifier, access_token: accessToken, preferred_language })
+    });
+
+    window.history.replaceState({}, document.title, window.location.pathname);
+    openGoogleRolePopup(data);
+  } catch (err) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    showFormError(err.message || 'Google Sign-In failed', 'login');
   }
 }
 

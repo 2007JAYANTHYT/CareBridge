@@ -9,6 +9,17 @@ data class LocalizedStrings(
     val register: String,
     val email: String,
     val password: String,
+    val emailOtpTab: String,
+    val sendOtpCode: String,
+    val verifyAndSignIn: String,
+    val otpCodeLabel: String,
+    val continueWithGoogle: String,
+    val googleRoleTitle: String,
+    val googleRoleSubtitle: String,
+    val patientRoleDesc: String,
+    val guardianRoleDesc: String,
+    val googleProviderDisabledMsg: String,
+    val orDivider: String,
     val fullName: String,
     val phone: String,
     val rolePatient: String,
@@ -66,6 +77,13 @@ data class LocalizedStrings(
     val consentGranted: String,
     val consentPending: String,
     val linkPatient: String,
+    val connectionCodeTitle: String,
+    val shareCodeHint: String,
+    val copyCode: String,
+    val regenerateCode: String,
+    val connectWithCode: String,
+    val enterPatientCode: String,
+    val addTablet: String,
     val acknowledge: String,
     val resolve: String,
     val alertsTitle: String,
@@ -81,32 +99,43 @@ object Strings {
         register = "Register",
         email = "Email Address",
         password = "Password",
+        emailOtpTab = "Email OTP",
+        sendOtpCode = "Send Email Code",
+        verifyAndSignIn = "Verify Code & Sign In",
+        otpCodeLabel = "6-Digit Verification Code",
+        continueWithGoogle = "Continue with Google",
+        googleRoleTitle = "Are you a Patient or Guardian?",
+        googleRoleSubtitle = "Choose your MediVox account role to continue",
+        patientRoleDesc = "Track my medicines, answer AI voice check-ins & trigger SOS",
+        guardianRoleDesc = "Connect with patient code, add medicines, choose call language & view alerts",
+        googleProviderDisabledMsg = "Google provider is not enabled in Supabase Auth yet. Enable Authentication -> Providers -> Google in your Supabase project dashboard.",
+        orDivider = "OR",
         fullName = "Full Name",
         phone = "Phone Number",
         rolePatient = "Patient",
-        roleCaregiver = "Caregiver",
+        roleCaregiver = "Guardian",
         languageLabel = "Preferred Language",
-        demoModeLabel = "Local Offline Mode (Add Supabase keys in local.properties for Cloud Sync)",
-        cloudConnectedLabel = "Connected to Free Supabase Cloud",
+        demoModeLabel = "Local Device Storage",
+        cloudConnectedLabel = "Cloud Sync Active",
         dashboard = "Home",
         recoveryPlan = "Recovery",
         emergencySos = "Emergency SOS",
-        caregiverTab = "Caregiver",
-        welcome = "Welcome",
+        caregiverTab = "Guardian",
+        welcome = "Hello",
         todaysMeds = "Today's Medications",
         taken = "Taken",
-        pending = "Pending",
+        pending = "Remaining",
         missed = "Missed",
         snoozed = "Snoozed",
         confirmTaken = "Taken",
         remindIn10Min = "Remind 10m",
-        aiVoiceCall = "In-App Call",
+        aiVoiceCall = "Voice Call",
         reportProblem = "Problem",
-        testInAppCall = "Test AI Call",
-        uploadPrescription = "Upload Discharge / Prescription",
-        verifyAllSchedule = "Verify Instructions & Schedule",
+        testInAppCall = "AI Voice Check-In",
+        uploadPrescription = "Upload Prescription",
+        verifyAllSchedule = "Verify & Save Schedule",
         verifiedBadge = "Verified",
-        unverifiedBadge = "Needs Verification",
+        unverifiedBadge = "Needs Review",
         doctorLabel = "Doctor",
         hospitalLabel = "Hospital",
         followUpLabel = "Follow-up Date",
@@ -118,11 +147,11 @@ object Strings {
         call112 = "Call 112 (Emergency Services)",
         locationShared = "GPS Location Shared",
         locationUnavailable = "Location Unavailable",
-        incomingAiCall = "Incoming MediVox AI Voice Call",
+        incomingAiCall = "MediVox Voice Check-In",
         answerCall = "Answer Call",
-        missCall = "Miss / No Answer",
-        speakReply = "Speak Reply",
-        replayVoice = "Replay Voice",
+        missCall = "End Call",
+        speakReply = "Tap to Speak",
+        replayVoice = "Replay Question",
         medicineTakenPrompt = "I have taken my medicine",
         notTakenPrompt = "Not taken yet",
         problemPrompt = "I have a problem taking this medicine",
@@ -137,7 +166,14 @@ object Strings {
         revokeConsent = "Revoke",
         consentGranted = "Consent Granted",
         consentPending = "Consent Pending",
-        linkPatient = "Link Patient",
+        linkPatient = "Connect Patient",
+        connectionCodeTitle = "Patient Connection Code",
+        shareCodeHint = "Share this 6-character code with your Guardian so they can connect, add tablets, and track alerts.",
+        copyCode = "Copy Code",
+        regenerateCode = "New Code",
+        connectWithCode = "Connect with Code",
+        enterPatientCode = "Patient Connection Code (e.g. A7K9P2)",
+        addTablet = "+ Add Tablet",
         acknowledge = "Acknowledge",
         resolve = "Resolve",
         alertsTitle = "Missed-Call & SOS Alerts",
@@ -151,6 +187,16 @@ object Strings {
         register = "నమోదు",
         email = "ఇమెయిల్",
         password = "పాస్‌వర్డ్",
+        emailOtpTab = "ఇమెయిల్ OTP",
+        sendOtpCode = "ఇమెయిల్ కోడ్ పంపండి",
+        verifyAndSignIn = "కోడ్ ధృవీకరించి లాగిన్",
+        otpCodeLabel = "6-అంకెల ధృవీకరణ కోడ్",
+        continueWithGoogle = "Google తో కొనసాగండి",
+        googleRoleTitle = "మీరు రోగినా లేదా సంరక్షకుడా?",
+        googleRoleSubtitle = "కొనసాగించడానికి మీ మెడివాక్స్ ఖాతా పాత్రను ఎంచుకోండి",
+        patientRoleDesc = "మందులు ట్రాక్ చేయండి, AI వాయిస్ కాల్స్ & SOS ఉపయోగించండి",
+        guardianRoleDesc = "రోగి కోడ్‌తో కనెక్ట్ అవ్వండి, మందులు & కాల్ భాషను సెట్ చేయండి",
+        orDivider = "లేదా",
         fullName = "పూర్తి పేరు",
         phone = "ఫోన్ నంబర్",
         rolePatient = "రోగి",
@@ -202,6 +248,12 @@ object Strings {
         revokeConsent = "రద్దు చేయండి",
         consentGranted = "సమ్మతి ఇవ్వబడింది",
         consentPending = "సమ్మతి పెండింగ్",
+        linkPatient = "రోగిని కనెక్ట్ చేయి",
+        connectionCodeTitle = "రోగి కనెక్షన్ కోడ్",
+        copyCode = "కోడ్ కాపీ",
+        regenerateCode = "కొత్త కోడ్",
+        connectWithCode = "కోడ్‌తో కనెక్ట్",
+        addTablet = "+ ట్యాబ్లెట్ జోడించు",
         acknowledge = "గుర్తించు",
         resolve = "పరిష్కరించు",
         alertsTitle = "అలర్ట్‌లు & SOS",
@@ -215,6 +267,16 @@ object Strings {
         register = "रजिस्टर",
         email = "ईमेल",
         password = "पासवर्ड",
+        emailOtpTab = "ईमेल OTP",
+        sendOtpCode = "ईमेल कोड भेजें",
+        verifyAndSignIn = "कोड सत्यापित करें",
+        otpCodeLabel = "6-अंकीय सत्यापन कोड",
+        continueWithGoogle = "Google से जारी रखें",
+        googleRoleTitle = "क्या आप मरीज़ हैं या देखभालकर्ता?",
+        googleRoleSubtitle = "आगे बढ़ने के लिए अपनी मेडीवॉक्स भूमिका चुनें",
+        patientRoleDesc = "दवाइयां ट्रैक करें, AI वॉयस कॉल और SOS उपयोग करें",
+        guardianRoleDesc = "मरीज़ कोड से जुड़ें, दवाइयां और कॉल भाषा जोड़ें",
+        orDivider = "या",
         fullName = "पूरा नाम",
         phone = "फ़ोन नंबर",
         rolePatient = "मरीज़",
@@ -266,6 +328,12 @@ object Strings {
         revokeConsent = "वापस लें",
         consentGranted = "सहमति दी गई",
         consentPending = "सहमति लंबित",
+        linkPatient = "मरीज़ जोड़ें",
+        connectionCodeTitle = "मरीज़ कनेक्शन कोड",
+        copyCode = "कोड कॉपी",
+        regenerateCode = "नया कोड",
+        connectWithCode = "कोड से जोड़ें",
+        addTablet = "+ टैबलेट जोड़ें",
         acknowledge = "स्वीकार करें",
         resolve = "हल करें",
         alertsTitle = "अलर्ट और SOS",
@@ -279,6 +347,16 @@ object Strings {
         register = "ನೋಂದಣಿ",
         email = "ಇಮೇಲ್",
         password = "ಪಾಸ್‌ವರ್ಡ್",
+        emailOtpTab = "ಇಮೇಲ್ OTP",
+        sendOtpCode = "ಇಮೇಲ್ ಕೋಡ್ ಕಳುಹಿಸಿ",
+        verifyAndSignIn = "ಕೋಡ್ ಪರಿಶೀಲಿಸಿ & ಲಾಗಿನ್",
+        otpCodeLabel = "6-ಅಂಕಿಯ ಪರಿಶೀಲನಾ ಕೋಡ್",
+        continueWithGoogle = "Google ಮೂಲಕ ಮುಂದುವರಿಸಿ",
+        googleRoleTitle = "ನೀವು ರೋಗಿಯೇ ಅಥವಾ ಆರೈಕೆದಾರರೇ?",
+        googleRoleSubtitle = "ಮುಂದುವರಿಸಲು ನಿಮ್ಮ ಮೆಡಿವಾಕ್ಸ್ ಖಾತೆ ಪಾತ್ರವನ್ನು ಆಯ್ಕೆಮಾಡಿ",
+        patientRoleDesc = "ಔಷಧಿಗಳನ್ನು ಟ್ರ್ಯಾಕ್ ಮಾಡಿ, AI ಧ್ವನಿ ಕರೆ & SOS ಬಳಸಿ",
+        guardianRoleDesc = "ರೋಗಿಯ ಕೋಡ್‌ನಿಂದ ಸಂಪರ್ಕಿಸಿ, ಔಷಧಿ & ಕರೆ ಭಾಷೆ ಸೇರಿಸಿ",
+        orDivider = "ಅಥವಾ",
         fullName = "ಪೂರ್ಣ ಹೆಸರು",
         phone = "ಫೋನ್ ಸಂಖ್ಯೆ",
         rolePatient = "ರೋಗಿ",
@@ -330,6 +408,12 @@ object Strings {
         revokeConsent = "ಹಿಂಪಡೆಯಿರಿ",
         consentGranted = "ಒಪ್ಪಿಗೆ ನೀಡಲಾಗಿದೆ",
         consentPending = "ಒಪ್ಪಿಗೆ ಬಾಕಿ",
+        linkPatient = "ರೋಗಿಯನ್ನು ಸಂಪರ್ಕಿಸಿ",
+        connectionCodeTitle = "ರೋಗಿಯ ಸಂಪರ್ಕ ಕೋಡ್",
+        copyCode = "ಕೋಡ್ ನಕಲಿಸಿ",
+        regenerateCode = "ಹೊಸ ಕೋಡ್",
+        connectWithCode = "ಕೋಡ್ ಮೂಲಕ ಸಂಪರ್ಕಿಸಿ",
+        addTablet = "+ ಮಾತ್ರೆ ಸೇರಿಸಿ",
         acknowledge = "ಅಂಗೀಕರಿಸಿ",
         resolve = "ಪರಿಹರಿಸಿ",
         alertsTitle = "ಅಲರ್ಟ್‌ಗಳು & SOS",
@@ -353,37 +437,37 @@ object Strings {
     ): String {
         val note = instructions.trim()
         return when (lang) {
-            AppLanguage.EN -> "Hello $patientName, this is MediVox. It is time for your $medicineName, $dose.${if (note.isNotEmpty()) " Note: $note." else ""} Tap 1 if taken, 2 if not taken, 3 to remind in 10 minutes, or 4 if you have a problem."
-            AppLanguage.TE -> "నమస్కారం $patientName, ఇది మెడివాక్స్. మీ $medicineName, $dose తీసుకునే సమయం అయింది.${if (note.isNotEmpty()) " గమనిక: $note." else ""} తీసుకుంటే 1, తీసుకోకపోతే 2, 10 నిమిషాల తర్వాత 3, సమస్య ఉంటే 4 నొక్కండి."
-            AppLanguage.HI -> "नमस्ते $patientName, यह मेडीवॉक्स है। आपकी $medicineName, $dose लेने का समय हो गया है।${if (note.isNotEmpty()) " निर्देश: $note।" else ""} ली है तो 1, नहीं ली तो 2, 10 मिनट बाद के लिए 3, या समस्या होने पर 4 दबाएं।"
-            AppLanguage.KN -> "ನಮಸ್ಕಾರ $patientName, ಇದು ಮೆಡಿವಾಕ್ಸ್. ನಿಮ್ಮ $medicineName, $dose ತೆಗೆದುಕೊಳ್ಳುವ ಸಮಯವಾಗಿದೆ.${if (note.isNotEmpty()) " ಸೂಚನೆ: $note." else ""} ತೆಗೆದುಕೊಂಡಿದ್ದರೆ 1, ಇಲ್ಲವಾದರೆ 2, 10 ನಿಮಿಷ ನಂತರ 3, ಸಮಸ್ಯೆ ಇದ್ದರೆ 4 ಒತ್ತಿ."
+            AppLanguage.EN -> "Hello $patientName, this is MediVox. It is time to take $medicineName, $dose.${if (note.isNotEmpty()) " Remember, $note." else ""} Have you taken your medicine?"
+            AppLanguage.TE -> "నమస్కారం $patientName, ఇది మెడివాక్స్. మీ $medicineName, $dose తీసుకునే సమయం అయింది.${if (note.isNotEmpty()) " దయచేసి గమనించండి, $note." else ""} మీరు మందు తీసుకున్నారా?"
+            AppLanguage.HI -> "नमस्ते $patientName, यह मेडीवॉक्स है। अब आपकी $medicineName, $dose लेने का समय हो गया है।${if (note.isNotEmpty()) " कृपया ध्यान दें, $note।" else ""} क्या आपने दवा ले ली है?"
+            AppLanguage.KN -> "ನಮಸ್ಕಾರ $patientName, ಇದು ಮೆಡಿವಾಕ್ಸ್. ನಿಮ್ಮ $medicineName, $dose ತೆಗೆದುಕೊಳ್ಳುವ ಸಮಯವಾಗಿದೆ.${if (note.isNotEmpty()) " ದಯವಿಟ್ಟು ಗಮನಿಸಿ, $note." else ""} ನೀವು ಔಷಧಿ ತೆಗೆದುಕೊಂಡಿದ್ದೀರಾ?"
         }
     }
 
     fun buildConfirmationSpeech(lang: AppLanguage, response: String): String {
         return when (lang) {
             AppLanguage.EN -> when (response) {
-                "taken" -> "Thank you. Recorded that you took your medicine."
-                "not_taken" -> "Thank you. We have notified your caregiver."
-                "remind_later" -> "Okay, we will remind you again in 10 minutes."
-                else -> "We have alerted your caregiver immediately about your problem."
+                "taken" -> "Thank you. I have recorded your dose as taken."
+                "not_taken" -> "Thank you. I have noted that and let your guardian know."
+                "remind_later" -> "No problem. I will call you back in 10 minutes."
+                else -> "I have alerted your guardian right away about this issue."
             }
             AppLanguage.TE -> when (response) {
                 "taken" -> "ధన్యవాదాలు. మీరు మందు తీసుకున్నట్లు నమోదు చేశాము."
-                "not_taken" -> "ధన్యవాదాలు. మీ సంరక్షకుడికి సమాచారం పంపాము."
+                "not_taken" -> "సరే, మీ సంరక్షకుడికి సమాచారం పంపాము."
                 "remind_later" -> "సరే, 10 నిమిషాల తర్వాత మళ్ళీ గుర్తు చేస్తాము."
                 else -> "మీ సమస్య గురించి మీ సంరక్షకుడికి వెంటనే తెలియజేశాము."
             }
             AppLanguage.HI -> when (response) {
-                "taken" -> "धन्यवाद। आपकी दवा लेने की पुष्टि दर्ज कर ली गई है।"
-                "not_taken" -> "धन्यवाद। हमने आपके देखभालकर्ता को सूचित कर दिया है।"
-                "remind_later" -> "ठीक है, हम 10 मिनट में फिर याद दिलाएंगे।"
+                "taken" -> "धन्यवाद। आपकी दवा लेने की पुष्टि दर्ज हो गई है।"
+                "not_taken" -> "ठीक है, हमने आपके देखभालकर्ता को बता दिया है।"
+                "remind_later" -> "ठीक है, मैं 10 मिनट बाद फिर से याद दिलाऊंगा।"
                 else -> "हमने आपकी समस्या के बारे में आपके देखभालकर्ता को तुरंत सूचित कर दिया है।"
             }
             AppLanguage.KN -> when (response) {
                 "taken" -> "ಧನ್ಯವಾದಗಳು. ನೀವು ಔಷಧಿ ತೆಗೆದುಕೊಂಡಿದ್ದೀರಿ ಎಂದು ದಾಖಲಿಸಲಾಗಿದೆ."
-                "not_taken" -> "ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮ ಆರೈಕೆದಾರರಿಗೆ ತಿಳಿಸಲಾಗಿದೆ."
-                "remind_later" -> "ಸರಿ, 10 ನಿಮಿಷಗಳ ನಂತರ ಮತ್ತೆ ನೆನಪಿಸುತ್ತೇವೆ."
+                "not_taken" -> "ಸರಿ, ನಿಮ್ಮ ಆರೈಕೆದಾರರಿಗೆ ತಿಳಿಸಲಾಗಿದೆ."
+                "remind_later" -> "ಸರಿ, 10 ನಿಮಿಷಗಳ ನಂತರ ಮತ್ತೆ ನೆನಪಿಸುತ್ತೇನೆ."
                 else -> "ನಿಮ್ಮ ಸಮಸ್ಯೆಯ ಬಗ್ಗೆ ನಿಮ್ಮ ಆರೈಕೆದಾರರಿಗೆ ತಕ್ಷಣ ತಿಳಿಸಲಾಗಿದೆ."
             }
         }

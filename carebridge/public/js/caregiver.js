@@ -42,10 +42,31 @@ function setupCaregiverPatientLinking() {
     linkBtn.addEventListener('click', openLinkPatientModal);
   }
 
+  const addTabletBtn = document.getElementById('addTabletCaregiverBtn');
+  if (addTabletBtn) {
+    addTabletBtn.addEventListener('click', openAddTabletModal);
+  }
+
+  const callLangSelect = document.getElementById('caregiverPatientCallLangSelect');
+  if (callLangSelect) {
+    callLangSelect.addEventListener('change', async () => {
+      if (!selectedPatientId) return;
+      try {
+        await apiCall(`/api/caregiver/patients/${selectedPatientId}/call-language`, {
+          method: 'PUT',
+          body: JSON.stringify({ call_language: callLangSelect.value })
+        });
+        showToast('Patient default call language updated!', 'success');
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      }
+    });
+  }
+
   const reqConsentBtn = document.getElementById('requestConsentBtn');
   if (reqConsentBtn) {
     reqConsentBtn.addEventListener('click', () => {
-      showToast('Ask the patient to grant consent under "Connected Caregivers & Consent" on their dashboard.', 'info');
+      showToast('Ask the patient for their 6-character Connection Code or ask them to grant consent on their MediVox dashboard.', 'info');
     });
   }
 }
@@ -53,33 +74,180 @@ function setupCaregiverPatientLinking() {
 function openLinkPatientModal() {
   const html = `
     <div class="form-group">
+      <label for="linkMethodSelect">Connection Method</label>
+      <select id="linkMethodSelect" class="form-control">
+        <option value="code" selected>Patient Connection Code (Instant Access)</option>
+        <option value="email">Patient Email (Send Consent Request)</option>
+      </select>
+    </div>
+    <div class="form-group" id="linkByCodeGroup">
+      <label for="linkPatientCodeInput">6-Character Patient Code</label>
+      <input type="text" id="linkPatientCodeInput" class="form-control" placeholder="e.g. MVX742" maxlength="10" style="text-transform:uppercase; letter-spacing:2px; font-weight:700;" />
+    </div>
+    <div class="form-group hidden" id="linkByEmailGroup">
       <label for="linkPatientEmailInput">Patient Email Address</label>
-      <input type="email" id="linkPatientEmailInput" class="form-control" placeholder="patient@example.com" required />
+      <input type="email" id="linkPatientEmailInput" class="form-control" placeholder="patient@example.com" />
     </div>
     <div class="form-group">
       <label for="linkPatientRelInput">${escapeHtml(t('relation'))}</label>
-      <input type="text" id="linkPatientRelInput" class="form-control" value="Family Caregiver" />
+      <input type="text" id="linkPatientRelInput" class="form-control" value="Family Guardian" />
     </div>
   `;
   showModal(t('linkPatientBtn'), html, async () => {
-    const patientEmail = document.getElementById('linkPatientEmailInput').value.trim();
+    const method = document.getElementById('linkMethodSelect').value;
     const relationship = document.getElementById('linkPatientRelInput').value.trim();
-    if (!patientEmail) {
-      showToast(t('requiredFieldsMissing'), 'warning');
-      return false;
-    }
     try {
-      const res = await apiCall('/api/caregiver/link-patient', {
-        method: 'POST',
-        body: JSON.stringify({ patientEmail, relationship })
-      });
-      showToast((res && res.message) || t('success'), 'success');
+      if (method === 'code') {
+        const code = document.getElementById('linkPatientCodeInput').value.trim();
+        if (!code) {
+          showToast('Please enter the patient connection code', 'warning');
+          return false;
+        }
+        const res = await apiCall('/api/caregiver/link-by-code', {
+          method: 'POST',
+          body: JSON.stringify({ code, relationship })
+        });
+        showToast((res && res.message) || t('success'), 'success');
+      } else {
+        const patientEmail = document.getElementById('linkPatientEmailInput').value.trim();
+        if (!patientEmail) {
+          showToast(t('requiredFieldsMissing'), 'warning');
+          return false;
+        }
+        const res = await apiCall('/api/caregiver/link-patient', {
+          method: 'POST',
+          body: JSON.stringify({ patientEmail, relationship })
+        });
+        showToast((res && res.message) || t('success'), 'success');
+      }
       await loadCaregiverDashboard();
     } catch (err) {
       showToast(err.message || t('error'), 'error');
       return false;
     }
   });
+
+  const sel = document.getElementById('linkMethodSelect');
+  if (sel) {
+    sel.addEventListener('change', () => {
+      const byCode = sel.value === 'code';
+      document.getElementById('linkByCodeGroup').classList.toggle('hidden', !byCode);
+      document.getElementById('linkByEmailGroup').classList.toggle('hidden', byCode);
+    });
+  }
+}
+
+function openAddTabletModal() {
+  if (!selectedPatientId) {
+    showToast('Select a connected patient first', 'warning');
+    return;
+  }
+  const patientCallLangSelect = document.getElementById('caregiverPatientCallLangSelect');
+  const defaultCallLang = (patientCallLangSelect && patientCallLangSelect.value) || 'en';
+  const html = `
+    <div class="form-group">
+      <label for="tabletMedName">Medicine / Tablet Name</label>
+      <input type="text" id="tabletMedName" class="form-control" placeholder="e.g. Metformin 500mg" required />
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="tabletDose">Dose</label>
+        <input type="text" id="tabletDose" class="form-control" value="1 tablet" required />
+      </div>
+      <div class="form-group">
+        <label for="tabletCallLanguage">AI Call Language</label>
+        <select id="tabletCallLanguage" class="form-control">
+          <option value="en" ${defaultCallLang === 'en' ? 'selected' : ''}>English</option>
+          <option value="te" ${defaultCallLang === 'te' ? 'selected' : ''}>తెలుగు (Telugu)</option>
+          <option value="hi" ${defaultCallLang === 'hi' ? 'selected' : ''}>हिंदी (Hindi)</option>
+          <option value="kn" ${defaultCallLang === 'kn' ? 'selected' : ''}>ಕನ್ನಡ (Kannada)</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Daily Schedule Times</label>
+      <div class="flex gap-1 flex-wrap mb-1" id="tabletSlotPresets">
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn active" data-slot="08:00">Morning 08:00</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="13:00">Afternoon 13:00</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="18:00">Evening 18:00</button>
+        <button type="button" class="btn btn-sm btn-outline slot-toggle-btn" data-slot="21:00">Night 21:00</button>
+      </div>
+      <input type="text" id="tabletTiming" class="form-control" value="08:00" placeholder="08:00, 21:00" required />
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="tabletFrequency">Frequency</label>
+        <input type="text" id="tabletFrequency" class="form-control" value="Once daily" />
+      </div>
+      <div class="form-group">
+        <label for="tabletDuration">Course Duration (Days)</label>
+        <input type="number" id="tabletDuration" class="form-control" min="1" max="90" value="7" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="tabletInstructions">Special Instructions</label>
+      <input type="text" id="tabletInstructions" class="form-control" placeholder="e.g. Take after food" />
+    </div>
+  `;
+
+  showModal('+ Add Medicine & Schedule', html, async () => {
+    const medicine_name = document.getElementById('tabletMedName').value.trim();
+    const dose = document.getElementById('tabletDose').value.trim();
+    const timing = document.getElementById('tabletTiming').value.trim();
+    const call_language = document.getElementById('tabletCallLanguage').value;
+    const frequency = document.getElementById('tabletFrequency').value.trim();
+    const duration_days = parseInt(document.getElementById('tabletDuration').value, 10) || 7;
+    const special_instructions = document.getElementById('tabletInstructions').value.trim();
+
+    if (!medicine_name || !dose || !timing) {
+      showToast('Medicine name, dose, and timing are required', 'warning');
+      return false;
+    }
+
+    try {
+      showLoading();
+      const res = await apiCall('/api/medications', {
+        method: 'POST',
+        body: JSON.stringify({
+          patient_id: Number(selectedPatientId),
+          medicine_name,
+          dose,
+          timing,
+          frequency,
+          duration_days,
+          special_instructions,
+          call_language
+        })
+      });
+      showToast((res && res.message) || 'Medicine & schedule saved!', 'success');
+      await selectPatient(selectedPatientId);
+    } catch (err) {
+      showToast(err.message || t('error'), 'error');
+      return false;
+    } finally {
+      hideLoading();
+    }
+  });
+
+  const presetsWrap = document.getElementById('tabletSlotPresets');
+  const timingInput = document.getElementById('tabletTiming');
+  const freqInput = document.getElementById('tabletFrequency');
+  if (presetsWrap && timingInput) {
+    presetsWrap.querySelectorAll('.slot-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.classList.toggle('active');
+        btn.classList.toggle('btn-primary');
+        const activeSlots = Array.from(presetsWrap.querySelectorAll('.slot-toggle-btn.active'))
+          .map((b) => b.dataset.slot);
+        if (activeSlots.length) {
+          timingInput.value = activeSlots.join(', ');
+          if (freqInput) {
+            freqInput.value = activeSlots.length === 1 ? 'Once daily' : activeSlots.length === 2 ? 'Twice daily' : `${activeSlots.length}x daily`;
+          }
+        }
+      });
+    });
+  }
 }
 
 async function loadCaregiverDashboard() {
@@ -146,10 +314,22 @@ async function selectPatient(patientId) {
 
   const patientObj = caregiverPatients.find(p => String(p.id) === String(patientId));
   const consentBanner = document.getElementById('consentSection');
+  const addTabletBtn = document.getElementById('addTabletCaregiverBtn');
+  const callLangSelect = document.getElementById('caregiverPatientCallLangSelect');
   const hasConsent = patientObj && patientObj.consentStatus === 'granted';
 
   if (patientObj) {
     renderSelectedPatientOverview(patientObj);
+  }
+
+  if (addTabletBtn) {
+    addTabletBtn.classList.toggle('hidden', !hasConsent);
+  }
+  if (callLangSelect) {
+    callLangSelect.classList.toggle('hidden', !hasConsent);
+    if (patientObj && patientObj.preferred_language) {
+      callLangSelect.value = patientObj.preferred_language;
+    }
   }
 
   if (consentBanner) {
@@ -157,6 +337,7 @@ async function selectPatient(patientId) {
   }
 
   if (!hasConsent) {
+    renderActiveScheduleRules([]);
     renderMedicationSchedule([]);
     renderAdherenceStats({ adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 });
     return;
@@ -169,9 +350,14 @@ async function selectPatient(patientId) {
     ]);
 
     if (medsRes.status === 'fulfilled' && medsRes.value) {
+      if (callLangSelect && medsRes.value.patient_call_language) {
+        callLangSelect.value = medsRes.value.patient_call_language;
+      }
+      renderActiveScheduleRules(medsRes.value.active_medications || []);
       const meds = medsRes.value.schedule || medsRes.value.medications || [];
       renderMedicationSchedule(meds);
     } else {
+      renderActiveScheduleRules([]);
       renderMedicationSchedule([]);
     }
 
@@ -197,6 +383,68 @@ function renderSelectedPatientOverview(patient) {
     consentBadge.textContent = granted ? t('consentGranted') : t('consentPending');
     consentBadge.className = `badge ${granted ? 'badge-success' : 'badge-warning'}`;
   }
+}
+
+function renderActiveScheduleRules(activeMeds) {
+  const container = document.getElementById('caregiverScheduleRules');
+  if (!container) return;
+  if (!Array.isArray(activeMeds) || !activeMeds.length) {
+    container.innerHTML = '';
+    return;
+  }
+
+  container.innerHTML = `
+    <div style="margin-bottom:8px;"><strong style="font-size:0.9rem;">Active Medicine Schedule</strong></div>
+    ${activeMeds.map((med) => `
+      <div class="medication-card" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+        <div class="med-info">
+          <div class="med-name">
+            <strong>${escapeHtml(med.medicine_name)}</strong>
+            <span class="badge badge-primary">${escapeHtml(med.dose || '1 tablet')}</span>
+          </div>
+          <div class="med-time">
+            ⏰ ${escapeHtml(med.timing || '08:00')} • ${escapeHtml(med.duration_days || 7)} day(s)
+            ${med.special_instructions ? ` • ${escapeHtml(med.special_instructions)}` : ''}
+          </div>
+        </div>
+        <div class="flex gap-1" style="align-items:center;">
+          <select class="form-control schedule-call-lang-select" data-med-id="${escapeHtml(med.id)}" style="width:auto; padding:4px 8px; font-size:0.82rem;">
+            <option value="en" ${(med.call_language || 'en') === 'en' ? 'selected' : ''}>🗣️ English</option>
+            <option value="te" ${med.call_language === 'te' ? 'selected' : ''}>🗣️ తెలుగు</option>
+            <option value="hi" ${med.call_language === 'hi' ? 'selected' : ''}>🗣️ हिंदी</option>
+            <option value="kn" ${med.call_language === 'kn' ? 'selected' : ''}>🗣️ ಕನ್ನಡ</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-outline-danger remove-sched-med-btn" data-med-id="${escapeHtml(med.id)}">Remove</button>
+        </div>
+      </div>
+    `).join('')}
+  `;
+
+  container.querySelectorAll('.schedule-call-lang-select').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      try {
+        await apiCall(`/api/medications/${sel.dataset.medId}/call-language`, {
+          method: 'PATCH',
+          body: JSON.stringify({ call_language: sel.value })
+        });
+        showToast('Medicine call language updated!', 'success');
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      }
+    });
+  });
+
+  container.querySelectorAll('.remove-sched-med-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await apiCall(`/api/medications/${btn.dataset.medId}`, { method: 'DELETE' });
+        showToast('Medicine removed from schedule', 'info');
+        if (selectedPatientId) await selectPatient(selectedPatientId);
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      }
+    });
+  });
 }
 
 function renderMedicationSchedule(meds) {

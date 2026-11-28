@@ -118,7 +118,11 @@ app.get('/api/health', (req, res) => {
       status: 'healthy',
       service: 'MediVox',
       database: row && row.ok === 1 ? 'connected' : 'degraded',
-      demoMode: process.env.DEMO_MODE === 'true',
+      supabaseConnected: Boolean(
+        process.env.SUPABASE_URL &&
+        process.env.SUPABASE_ANON_KEY &&
+        String(process.env.SUPABASE_URL).startsWith('http')
+      ),
       inAppCallMode: process.env.IN_APP_CALL_MODE !== 'false',
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),

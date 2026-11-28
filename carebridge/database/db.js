@@ -144,6 +144,43 @@ try {
   }
 }
 
+const CONNECTION_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateConnectionCode() {
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += CONNECTION_CODE_ALPHABET[Math.floor(Math.random() * CONNECTION_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+/**
+ * Ensures lightweight forward-compatible column migrations (e.g. patients.connection_code)
+ * run cleanly against pre-existing SQLite databases.
+ */
+function ensureColumnMigrations() {
+  const cols = db.prepare('PRAGMA table_info(patients)').all();
+  const hasCode = cols.some((c) => c.name === 'connection_code');
+  if (!hasCode) {
+    db.exec('ALTER TABLE patients ADD COLUMN connection_code TEXT');
+  }
+
+  const medCols = db.prepare('PRAGMA table_info(medications)').all();
+  if (!medCols.some((c) => c.name === 'call_language')) {
+    db.exec("ALTER TABLE medications ADD COLUMN call_language TEXT DEFAULT 'en'");
+  }
+  const remCols = db.prepare('PRAGMA table_info(medication_reminders)').all();
+  if (!remCols.some((c) => c.name === 'call_language')) {
+    db.exec("ALTER TABLE medication_reminders ADD COLUMN call_language TEXT DEFAULT 'en'");
+  }
+
+  const patientsMissingCode = db.prepare("SELECT id FROM patients WHERE connection_code IS NULL OR TRIM(connection_code) = ''").all();
+  for (const p of patientsMissingCode) {
+    const code = generateConnectionCode();
+    db.prepare('UPDATE patients SET connection_code = ? WHERE id = ?').run(code, p.id);
+  }
+}
+
 /**
  * Initializes the database schema from schema.sql if tables do not exist.
  * Safe to call multiple times (idempotent).
@@ -158,6 +195,7 @@ function initializeDb() {
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
     db.exec(schemaSql);
+    ensureColumnMigrations();
     return db;
   } catch (err) {
     console.error('Failed to initialize database schema:', err);
@@ -171,4 +209,5 @@ initializeDb();
 module.exports = {
   db,
   initializeDb,
+  generateConnectionCode,
 };

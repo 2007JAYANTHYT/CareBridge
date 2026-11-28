@@ -74,25 +74,36 @@ fun InAppCallDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusPill("In-App AI Call", MedicalBlueLight, MedicalBlue)
-                    StatusPill(language.nativeName, MedicalGreenLight, MedicalGreen)
+                    StatusPill("MediVox Voice", MedicalBlueLight, MedicalBlue)
+                    StatusPill(callState.callLanguage.nativeName, MedicalGreenLight, MedicalGreen)
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
+                val orbBg = when {
+                    !callState.isAnswered -> MedicalBlueLight
+                    callState.isVoiceListening -> MedicalGreenLight
+                    else -> MedicalBlueLight
+                }
+                val orbBorder = when {
+                    !callState.isAnswered -> MedicalBlue
+                    callState.isVoiceListening -> MedicalGreen
+                    else -> MedicalBlue
+                }
+
                 Box(
                     modifier = Modifier
-                        .size(84.dp)
-                        .scale(pulseScale)
+                        .size(88.dp)
+                        .scale(if (!callState.isAnswered || callState.isVoiceListening || callState.isAiSpeaking) pulseScale else 1f)
                         .clip(CircleShape)
-                        .background(MedicalBlueLight)
-                        .border(3.dp, MedicalBlue, CircleShape),
+                        .background(orbBg)
+                        .border(3.dp, orbBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.MedicalServices,
+                        imageVector = if (callState.isVoiceListening) Icons.Default.Mic else Icons.Default.MedicalServices,
                         contentDescription = null,
-                        tint = MedicalBlue,
+                        tint = orbBorder,
                         modifier = Modifier.size(40.dp)
                     )
                 }
@@ -161,26 +172,62 @@ fun InAppCallDialog(
                 } else {
                     val mins = callState.elapsedSeconds / 60
                     val secs = callState.elapsedSeconds % 60
+                    val livePhase = when {
+                        callState.isVoiceListening -> "Listening to your voice • %02d:%02d".format(mins, secs)
+                        callState.isAiSpeaking -> "MediVox AI is speaking • %02d:%02d".format(mins, secs)
+                        else -> "Connected • %02d:%02d".format(mins, secs)
+                    }
                     Text(
-                        text = "Connected • %02d:%02d".format(mins, secs),
-                        color = MedicalGreen,
+                        text = livePhase,
+                        color = if (callState.isVoiceListening) MedicalGreen else MedicalBlue,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = SurfaceBackground,
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray)
                     ) {
                         Text(
                             text = callState.scriptText,
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(16.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Button(
+                        onClick = onSpeakReply,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp),
+                        shape = RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (callState.isVoiceListening) MedicalGreen else MedicalBlue
+                        )
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(24.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = if (callState.isVoiceListening) "Listening... Speak Now" else s.speakReply,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (callState.voiceStatus.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = callState.voiceStatus,
+                            fontSize = 13.sp,
+                            color = MedicalBlue,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -188,91 +235,22 @@ fun InAppCallDialog(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = onReplayVoice,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
+                        TextButton(onClick = onReplayVoice) {
                             Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(s.replayVoice, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(s.replayVoice, fontSize = 13.sp)
                         }
-                        Button(
-                            onClick = onSpeakReply,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(s.speakReply, fontSize = 12.sp)
+                        TextButton(onClick = onDismissUnanswered) {
+                            Icon(Icons.Default.CallEnd, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(s.missCall, color = EmergencyRed, fontSize = 13.sp)
                         }
-                    }
-
-                    if (callState.voiceStatus.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = callState.voiceStatus,
-                            fontSize = 12.sp,
-                            color = MedicalBlue,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // 4 Large Accessible Keypad / Response Buttons
-                    CallOptionButton("1", s.medicineTakenPrompt, MedicalGreen, Color.White) { onRespond("taken") }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CallOptionButton("2", s.notTakenPrompt, MedicalAmber, Color.White) { onRespond("not_taken") }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CallOptionButton("3", s.remindIn10Min, MedicalBlue, Color.White) { onRespond("remind_later") }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CallOptionButton("4", s.problemPrompt, EmergencyRed, Color.White) { onRespond("problem") }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = onDismissUnanswered) {
-                        Text(s.missCall, color = TextSecondary)
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CallOptionButton(
-    digit: String,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    onClick: () -> Unit
-) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp),
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor),
-        contentPadding = PaddingValues(horizontal = 14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(digit, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
     }
 }

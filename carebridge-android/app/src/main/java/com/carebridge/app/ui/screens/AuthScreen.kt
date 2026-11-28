@@ -31,16 +31,30 @@ fun AuthScreen(
     uiState: CareBridgeUiState,
     onLanguageChange: (AppLanguage) -> Unit,
     onLogin: (String, String) -> Unit,
-    onRegister: (String, String, String, String, UserRole, AppLanguage) -> Unit
+    onRegister: (String, String, String, String, UserRole, AppLanguage) -> Unit,
+    onSendEmailOtp: (String, UserRole) -> Unit,
+    onVerifyEmailOtp: (String, String, UserRole) -> Unit,
+    onResetOtp: () -> Unit,
+    onGoogleSignIn: (UserRole) -> Unit
 ) {
     val s = Strings.forLang(uiState.language)
-    var isRegisterMode by remember { mutableStateOf(false) }
+    // 0 = Password Login, 1 = Email OTP, 2 = Register
+    var selectedTab by remember { mutableIntStateOf(0) }
 
-    var email by remember { mutableStateOf("patient@medivox.demo") }
-    var password by remember { mutableStateOf("demo1234") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("+91") }
     var role by remember { mutableStateOf(UserRole.PATIENT) }
+
+    LaunchedEffect(uiState.otpPendingEmail) {
+        val pending = uiState.otpPendingEmail
+        if (!pending.isNullOrBlank()) {
+            email = pending
+            selectedTab = 1
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -52,7 +66,7 @@ fun AuthScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(Color(0xFF1E3A8A), MedicalBlue)))
+                .background(Brush.linearGradient(listOf(Color(0xFF134E4A), Color(0xFF0F766E))))
                 .padding(horizontal = 20.dp, vertical = 28.dp)
         ) {
             Column {
@@ -88,45 +102,33 @@ fun AuthScreen(
         }
 
         Column(modifier = Modifier.padding(20.dp)) {
-            // Mode Banner (Free Supabase vs Local Demo)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (uiState.isCloudMode) MedicalGreenLight else MedicalBlueLight,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (uiState.isCloudMode) s.cloudConnectedLabel else s.demoModeLabel,
-                    modifier = Modifier.padding(12.dp),
-                    fontSize = 12.sp,
-                    color = if (uiState.isCloudMode) MedicalGreen else MedicalBlue,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
             ElevatedCard(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.elevatedCardColors(containerColor = CardWhite),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    TabRow(selectedTabIndex = if (isRegisterMode) 1 else 0) {
+                    TabRow(selectedTabIndex = selectedTab) {
                         Tab(
-                            selected = !isRegisterMode,
-                            onClick = { isRegisterMode = false },
-                            text = { Text(s.login, fontWeight = FontWeight.Bold) }
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            text = { Text(s.login, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                         )
                         Tab(
-                            selected = isRegisterMode,
-                            onClick = { isRegisterMode = true },
-                            text = { Text(s.register, fontWeight = FontWeight.Bold) }
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            text = { Text(s.emailOtpTab, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                        )
+                        Tab(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            text = { Text(s.register, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                         )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    if (isRegisterMode) {
+                    if (selectedTab == 2) {
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it },
@@ -154,17 +156,50 @@ fun AuthScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text(s.password) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
 
-                    if (isRegisterMode) {
+                    if (selectedTab != 1) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text(s.password) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                    }
+
+                    val showOtpInput = selectedTab == 1 && !uiState.otpPendingEmail.isNullOrBlank()
+                    if (showOtpInput) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = { otpCode = it },
+                            label = { Text(s.otpCodeLabel) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = { onSendEmailOtp(email, role) }, enabled = !uiState.isLoading) {
+                                Text("Resend Code", fontSize = 12.sp)
+                            }
+                            TextButton(
+                                onClick = {
+                                    otpCode = ""
+                                    onResetOtp()
+                                },
+                                enabled = !uiState.isLoading
+                            ) {
+                                Text("Change Email", fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    if (selectedTab != 0) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -185,14 +220,20 @@ fun AuthScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     Button(
                         onClick = {
-                            if (isRegisterMode) {
-                                onRegister(email, password, name, phone, role, uiState.language)
-                            } else {
-                                onLogin(email, password)
+                            when (selectedTab) {
+                                0 -> onLogin(email, password)
+                                1 -> {
+                                    if (showOtpInput) {
+                                        onVerifyEmailOtp(email, otpCode, role)
+                                    } else {
+                                        onSendEmailOtp(email, role)
+                                    }
+                                }
+                                else -> onRegister(email, password, name, phone, role, uiState.language)
                             }
                         },
                         enabled = !uiState.isLoading,
@@ -204,38 +245,63 @@ fun AuthScreen(
                         if (uiState.isLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                         } else {
-                            Text(if (isRegisterMode) s.register else s.login, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            val buttonLabel = when (selectedTab) {
+                                0 -> s.login
+                                1 -> if (showOtpInput) s.verifyAndSignIn else s.sendOtpCode
+                                else -> s.register
+                            }
+                            Text(buttonLabel, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         }
                     }
 
-                    if (!isRegisterMode && !uiState.isCloudMode) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        HorizontalDivider()
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text("Quick Hackathon Demo Login:", fontSize = 12.sp, color = TextSecondary)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    email = "patient@medivox.demo"
-                                    password = "demo1234"
-                                    onLogin(email, password)
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Demo Patient", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    email = "caregiver@medivox.demo"
-                                    password = "demo1234"
-                                    onLogin(email, password)
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Demo Caregiver", fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "  ${s.orDivider}  ",
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    OutlinedButton(
+                        onClick = { onGoogleSignIn(role) },
+                        enabled = !uiState.isLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White,
+                            contentColor = Color(0xFF1F2937)
+                        )
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFF3F4F6),
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "G",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF4285F4),
+                                    fontSize = 14.sp
+                                )
                             }
                         }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = s.continueWithGoogle,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        )
                     }
                 }
             }

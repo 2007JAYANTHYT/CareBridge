@@ -2,8 +2,11 @@ package com.carebridge.app.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,21 +14,27 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import com.carebridge.app.model.AppLanguage
 import java.util.Locale
 
 /**
  * Native Android In-App Voice Call Engine:
- * - Synthesized phone ringtone via ToneGenerator (zero external audio files needed)
- * - Multilingual Text-to-Speech (English, Telugu, Hindi, Kannada)
- * - Optional SpeechRecognizer voice input mapped to MediVox responses
+ * - High-clarity multilingual Text-to-Speech (English, Telugu, Hindi, Kannada) with best-voice selection
+ * - Speech sanitization so units (e.g. 500mg -> 500 milligrams) and punctuation sound natural
+ * - Transient audio focus & anti-echo mic handoff (stops TTS before starting SpeechRecognizer)
  */
 class VoiceAssistantManager(context: Context) {
 
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingSpeech: Pair<String, AppLanguage>? = null
+    private var pendingSpeech: Triple<String, AppLanguage, (() -> Unit)?>? = null
+    private var currentUtteranceId: String? = null
+    private var onSpeechComplete: (() -> Unit)? = null
+    private var focusRequest: AudioFocusRequest? = null
 
     private var toneGenerator: ToneGenerator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -36,9 +45,40 @@ class VoiceAssistantManager(context: Context) {
         tts = TextToSpeech(appContext) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
             if (ttsReady) {
-                pendingSpeech?.let { (txt, lang) ->
+                runCatching {
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            abandonAudioFocus()
+                            if (utteranceId == currentUtteranceId) {
+                                val callback = onSpeechComplete
+                                onSpeechComplete = null
+                                currentUtteranceId = null
+                                callback?.let { cb -> mainHandler.post { cb() } }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            abandonAudioFocus()
+                            if (utteranceId == currentUtteranceId) {
+                                val callback = onSpeechComplete
+                                onSpeechComplete = null
+                                currentUtteranceId = null
+                                callback?.let { cb -> mainHandler.post { cb() } }
+                            }
+                        }
+                    })
+                }
+                pendingSpeech?.let { (txt, lang, cb) ->
                     pendingSpeech = null
-                    speak(txt, lang)
+                    speak(txt, lang, cb)
                 }
             }
         }
@@ -47,14 +87,14 @@ class VoiceAssistantManager(context: Context) {
     fun startRingtone() {
         stopRingtone()
         runCatching {
-            toneGenerator = ToneGenerator(AudioManager.STREAM_RING, 75)
+            toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 45)
         }
         val runnable = object : Runnable {
             override fun run() {
                 runCatching {
-                    toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 900)
+                    toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 750)
                 }
-                mainHandler.postDelayed(this, 2200L)
+                mainHandler.postDelayed(this, 2400L)
             }
         }
         ringingRunnable = runnable
@@ -71,22 +111,106 @@ class VoiceAssistantManager(context: Context) {
         toneGenerator = null
     }
 
-    fun speak(text: String, language: AppLanguage) {
-        if (text.isBlank()) return
-        if (!ttsReady) {
-            pendingSpeech = text to language
+    fun speak(text: String, language: AppLanguage, onComplete: (() -> Unit)? = null) {
+        if (text.isBlank()) {
+            onComplete?.invoke()
             return
         }
+        if (!ttsReady) {
+            pendingSpeech = Triple(text, language, onComplete)
+            return
+        }
+        stopRingtone()
+        val spokenText = cleanTextForSpeech(text, language)
+        if (spokenText.isBlank()) {
+            onComplete?.invoke()
+            return
+        }
+
         val locale = Locale.forLanguageTag(language.bcp47)
+        val uttId = "medivox_utt_${System.currentTimeMillis()}"
+        currentUtteranceId = uttId
+        onSpeechComplete = onComplete
+        requestSpeechAudioFocus()
         runCatching {
             tts?.language = locale
-            tts?.setSpeechRate(0.95f)
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "carebridge_utt_${System.currentTimeMillis()}")
+            selectBestVoice(locale)?.let { best ->
+                tts?.voice = best
+            }
+            tts?.setPitch(1.02f)
+            tts?.setSpeechRate(0.92f)
+            tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, uttId)
+        }.onFailure {
+            currentUtteranceId = null
+            onSpeechComplete = null
+            onComplete?.let { cb -> mainHandler.post { cb() } }
+        }
+    }
+
+    private fun selectBestVoice(targetLocale: Locale): Voice? {
+        val voices = runCatching { tts?.voices }.getOrNull() ?: return null
+        if (voices.isEmpty()) return null
+        val targetLang = targetLocale.language.lowercase()
+        val targetCountry = targetLocale.country.lowercase()
+
+        return voices
+            .filter { it.locale?.language.equals(targetLang, ignoreCase = true) }
+            .maxByOrNull { v ->
+                var score = 0
+                val nameLower = v.name.lowercase()
+                val countryLower = v.locale?.country.orEmpty().lowercase()
+                if (countryLower == targetCountry) score += 35
+                else if (countryLower == "in" || countryLower == "us" || countryLower == "gb") score += 15
+                if (!v.isNetworkConnectionRequired) score += 20
+                score += when {
+                    v.quality >= Voice.QUALITY_VERY_HIGH -> 30
+                    v.quality >= Voice.QUALITY_HIGH -> 20
+                    v.quality >= Voice.QUALITY_NORMAL -> 10
+                    else -> 0
+                }
+                if (nameLower.contains("natural") || nameLower.contains("neural") || nameLower.contains("wavenet")) score += 15
+                if (nameLower.contains("espeak") || nameLower.contains("pico")) score -= 40
+                score
+            }
+    }
+
+    private fun requestSpeechAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build().also { focusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
         }
     }
 
     fun stopSpeaking() {
+        currentUtteranceId = null
+        onSpeechComplete = null
         runCatching { tts?.stop() }
+        abandonAudioFocus()
     }
 
     fun startListening(
@@ -94,8 +218,9 @@ class VoiceAssistantManager(context: Context) {
         onStatus: (String) -> Unit,
         onMappedResponse: (String) -> Unit
     ) {
+        stopSpeaking()
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onStatus("Speech recognition unavailable on this device. Tap 1–4 below.")
+            onStatus("Voice recognition unavailable on this device.")
             return
         }
         mainHandler.post {
@@ -104,7 +229,7 @@ class VoiceAssistantManager(context: Context) {
                 val rec = SpeechRecognizer.createSpeechRecognizer(appContext)
                 speechRecognizer = rec
                 rec.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) = onStatus("Listening...")
+                    override fun onReadyForSpeech(params: Bundle?) = onStatus("Listening... speak naturally.")
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
@@ -112,7 +237,7 @@ class VoiceAssistantManager(context: Context) {
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                     override fun onError(error: Int) {
-                        onStatus("Could not hear clearly (code $error). Please tap 1–4.")
+                        onStatus("Did not catch that clearly. Tap Speak and reply.")
                     }
 
                     override fun onResults(results: Bundle?) {
@@ -122,7 +247,7 @@ class VoiceAssistantManager(context: Context) {
                         if (mapped != null) {
                             onMappedResponse(mapped)
                         } else {
-                            onStatus("Heard \"$combined\" — please tap 1, 2, 3, or 4.")
+                            onStatus("Heard \"$combined\" — please say Yes / Taken, Not yet, Remind later, or Problem.")
                         }
                     }
                 })
@@ -134,7 +259,7 @@ class VoiceAssistantManager(context: Context) {
                 }
                 rec.startListening(intent)
             }.onFailure {
-                onStatus("Microphone unavailable. Please tap 1–4.")
+                onStatus("Microphone unavailable. Check mic permission and tap Speak.")
             }
         }
     }
@@ -158,13 +283,42 @@ class VoiceAssistantManager(context: Context) {
     }
 
     companion object {
+        fun cleanTextForSpeech(rawText: String, language: AppLanguage): String {
+            var cleaned = rawText
+                // Remove markdown & emojis/symbols that TTS might spell or stumble over
+                .replace(Regex("[*_`#~|]+"), " ")
+                .replace(Regex("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]+"), " ")
+                .replace(Regex("[•✓✗📞💊🩺🆘🚨📍]+"), ", ")
+                .replace(Regex("\\s*[–—]+\\s*"), ", ")
+                .replace(Regex("\\s+-\\s+"), ", ")
+                .replace(Regex("\\s*/\\s*"), ", ")
+
+            if (language == AppLanguage.EN) {
+                cleaned = cleaned
+                    .replace(Regex("(\\d+)\\s*mg\\b", RegexOption.IGNORE_CASE), "$1 milligrams")
+                    .replace(Regex("(\\d+)\\s*mcg\\b", RegexOption.IGNORE_CASE), "$1 micrograms")
+                    .replace(Regex("(\\d+)\\s*ml\\b", RegexOption.IGNORE_CASE), "$1 milliliters")
+                    .replace(Regex("\\b1\\s*tabs?\\b", RegexOption.IGNORE_CASE), "1 tablet")
+                    .replace(Regex("(\\d+)\\s*tabs\\b", RegexOption.IGNORE_CASE), "$1 tablets")
+            } else {
+                cleaned = cleaned
+                    .replace(Regex("(\\d+)\\s*(mg|mcg|ml)\\b", RegexOption.IGNORE_CASE), "$1 $2")
+            }
+
+            return cleaned
+                .replace(Regex(",\\s*,+"), ",")
+                .replace(Regex("\\s+([.,!?;:])"), "$1")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+        }
+
         fun mapTranscriptToResponse(transcript: String): String? {
             val s = transcript.lowercase()
             return when {
-                Regex("(\\b4\\b|problem|pain|issue|trouble|help|సమస్య|समस्या|ಸಮಸ್ಯೆ)").containsMatchIn(s) -> "problem"
-                Regex("(\\b3\\b|remind|later|ten|10|snooze|తర్వాత|बाद|ನಂತರ)").containsMatchIn(s) -> "remind_later"
-                Regex("(\\b2\\b|not taken|no\\b|missed|లేదు|नहीं|ಇಲ್ಲ)").containsMatchIn(s) -> "not_taken"
-                Regex("(\\b1\\b|taken|yes|took|done|తీసుకున్నాను|ली|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ)").containsMatchIn(s) -> "taken"
+                Regex("(\\b4\\b|problem|pain|issue|trouble|help|sick|nausea|dizzy|stomach|vomit|సమస్య|నొప్పి|समस्या|दर्द|ಸಮಸ್ಯೆ|ನೋವು)").containsMatchIn(s) -> "problem"
+                Regex("(\\b3\\b|remind|later|ten|10|snooze|after some|in a bit|తర్వాత|बाद|ನಂತರ)").containsMatchIn(s) -> "remind_later"
+                Regex("(\\b2\\b|not taken|not yet|haven't|have not|\\bno\\b|nope|didn't|missed|లేదు|లేదండి|नहीं|ಇಲ್ಲ)").containsMatchIn(s) -> "not_taken"
+                Regex("(\\b1\\b|taken|yes|yeah|yup|took|had it|done|finished|already|i did|అవును|తీసుకున్నాను|हाँ|ले ली|ली|ಹೌದು|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ)").containsMatchIn(s) -> "taken"
                 else -> null
             }
         }

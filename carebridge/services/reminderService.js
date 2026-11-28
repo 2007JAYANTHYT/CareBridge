@@ -117,6 +117,7 @@ async function processDueReminders() {
            m.medicine_name,
            m.dose,
            m.is_active AS medication_active,
+           COALESCE(mr.call_language, m.call_language, u.preferred_language, 'en') AS effective_call_language,
            p.emergency_phone,
            u.name AS patient_name,
            u.phone AS patient_phone,
@@ -159,7 +160,7 @@ async function processDueReminders() {
           patientName: reminder.patient_name,
           medicationName: reminder.medicine_name,
           dose: reminder.dose,
-          language: reminder.preferred_language || 'en',
+          language: reminder.effective_call_language || reminder.preferred_language || 'en',
           reminderId: reminder.id,
           callbackUrl,
         });

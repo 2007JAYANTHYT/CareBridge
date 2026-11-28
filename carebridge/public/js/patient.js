@@ -132,6 +132,7 @@ function renderProfile(patient, latestPlan = null) {
   setText('patientPhone', patient.phone || '');
   setText('patientBloodGroup', patient.blood_group || patient.bloodGroup || 'N/A');
   setText('patientAllergies', patient.allergies || 'None');
+  setText('patientConnectionCodeDisplay', patient.connection_code || patient.connectionCode || '------');
 
   const plan = latestPlan || {};
   const fDate = plan.follow_up_date || patient.followUpDate;
@@ -402,6 +403,39 @@ function confirmDeleteContact(contactId) {
 }
 
 function setupCaregiverConsentForm() {
+  const copyBtn = document.getElementById('copyConnectionCodeBtn');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      const codeEl = document.getElementById('patientConnectionCodeDisplay');
+      const code = codeEl ? codeEl.textContent.trim() : '';
+      if (!code || code === '------') return;
+      try {
+        await navigator.clipboard.writeText(code);
+        showToast(`Copied code ${code}`, 'success');
+      } catch (_) {
+        showToast(`Your code is ${code}`, 'info');
+      }
+    });
+  }
+
+  const regenBtn = document.getElementById('regenConnectionCodeBtn');
+  if (regenBtn) {
+    regenBtn.addEventListener('click', async () => {
+      try {
+        showLoading();
+        const res = await apiCall('/api/patients/connection-code/regenerate', { method: 'POST' });
+        if (res && res.connection_code) {
+          setText('patientConnectionCodeDisplay', res.connection_code);
+          showToast(`New connection code: ${res.connection_code}`, 'success');
+        }
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      } finally {
+        hideLoading();
+      }
+    });
+  }
+
   const form = document.getElementById('grantCaregiverConsentForm');
   if (!form) return;
   form.addEventListener('submit', async (e) => {

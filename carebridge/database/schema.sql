@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS patients (
     medical_conditions TEXT,
     address TEXT,
     emergency_phone TEXT,
+    connection_code TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS medications (
     start_date TEXT,
     end_date TEXT,
     special_instructions TEXT,
+    call_language TEXT DEFAULT 'en',
     is_active INTEGER DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -109,6 +111,7 @@ CREATE TABLE IF NOT EXISTS medication_reminders (
     next_retry_time DATETIME,
     reminder_window_start DATETIME,
     reminder_window_end DATETIME,
+    call_language TEXT DEFAULT 'en',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

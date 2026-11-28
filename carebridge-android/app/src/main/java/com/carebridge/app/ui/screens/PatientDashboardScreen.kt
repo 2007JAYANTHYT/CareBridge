@@ -35,12 +35,15 @@ fun PatientDashboardScreen(
     onAddContact: (String, String, String, Int) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onGrantConsent: (String, Boolean) -> Unit,
+    onRegenerateCode: () -> Unit,
     onTriggerSos: () -> Unit
 ) {
     val s = Strings.forLang(uiState.language)
     val user = uiState.user ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
     var showAddContactDialog by remember { mutableStateOf(false) }
     var caregiverEmailInput by remember { mutableStateOf("") }
+    var codeCopiedBanner by remember { mutableStateOf(false) }
 
     val total = uiState.reminders.size
     val taken = uiState.reminders.count { it.status == "completed" }
@@ -107,13 +110,12 @@ fun PatientDashboardScreen(
             }
         }
 
-        // 4 Stat Cards
+        // 3 Spacious Summary Metrics
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatSummaryCard(s.todaysMeds, "$total", MedicalBlue, Modifier.weight(1f))
                 StatSummaryCard(s.taken, "$taken", MedicalGreen, Modifier.weight(1f))
-                StatSummaryCard(s.pending, "$pending", MedicalAmber, Modifier.weight(1f))
-                StatSummaryCard(s.missed, "$missed", EmergencyRed, Modifier.weight(1f))
+                StatSummaryCard(s.pending, "${pending + missed}", if (missed > 0) EmergencyRed else MedicalAmber, Modifier.weight(1f))
             }
         }
 
@@ -209,22 +211,97 @@ fun PatientDashboardScreen(
             ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(s.caregiverConsentTitle, style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = caregiverEmailInput,
-                            onValueChange = { caregiverEmailInput = it },
-                            label = { Text("Caregiver Email") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                        Button(onClick = {
-                            if (caregiverEmailInput.isNotBlank()) {
-                                onGrantConsent(caregiverEmailInput.trim(), true)
-                                caregiverEmailInput = ""
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Shareable 6-character Guardian Connection Code
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MedicalBlueLight,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = s.connectionCodeTitle,
+                                fontWeight = FontWeight.Bold,
+                                color = MedicalBlue,
+                                fontSize = 13.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = s.shareCodeHint,
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = CardWhite
+                                ) {
+                                    Text(
+                                        text = user.connectionCode.ifBlank { "------" },
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 20.sp,
+                                        letterSpacing = 3.sp,
+                                        color = MedicalBlue
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("MediVox Code", user.connectionCode))
+                                            codeCopiedBanner = true
+                                        },
+                                        enabled = user.connectionCode.isNotBlank()
+                                    ) {
+                                        Text(if (codeCopiedBanner) "Copied!" else s.copyCode, fontSize = 12.sp)
+                                    }
+                                    TextButton(onClick = {
+                                        codeCopiedBanner = false
+                                        onRegenerateCode()
+                                    }) {
+                                        Text(s.regenerateCode, fontSize = 12.sp)
+                                    }
+                                }
                             }
-                        }) {
-                            Text(s.grantConsent, fontSize = 12.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    var showEmailLinkRow by remember { mutableStateOf(false) }
+                    TextButton(
+                        onClick = { showEmailLinkRow = !showEmailLinkRow },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            if (showEmailLinkRow) "Hide email form" else "Or approve Guardian by email",
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (showEmailLinkRow) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = caregiverEmailInput,
+                                onValueChange = { caregiverEmailInput = it },
+                                label = { Text("Guardian Email") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                            Button(onClick = {
+                                if (caregiverEmailInput.isNotBlank()) {
+                                    onGrantConsent(caregiverEmailInput.trim(), true)
+                                    caregiverEmailInput = ""
+                                    showEmailLinkRow = false
+                                }
+                            }) {
+                                Text(s.grantConsent, fontSize = 12.sp)
+                            }
                         }
                     }
 
@@ -337,8 +414,9 @@ private fun MedicationReminderCard(
                     StatusPill(reminder.status.uppercase(), badgeBg, badgeFg)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
+                val callLangName = com.carebridge.app.model.AppLanguage.from(reminder.callLanguage).nativeName
                 Text(
-                    "${reminder.dose} • ${timeFmt.format(Date(reminder.scheduledTimeMillis))}",
+                    "${reminder.dose} • ${timeFmt.format(Date(reminder.scheduledTimeMillis))} • Call: $callLangName",
                     fontSize = 13.sp,
                     color = TextSecondary
                 )

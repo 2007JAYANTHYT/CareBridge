@@ -83,6 +83,7 @@ function handleGetActiveCalls(req, res) {
     const activeMedicationCalls = db
       .prepare(
         `SELECT mcl.*, m.medicine_name, m.dose, m.special_instructions, r.scheduled_time,
+                COALESCE(r.call_language, m.call_language, u.preferred_language, 'en') AS effective_call_language,
                 u.name AS patient_name, u.preferred_language
          FROM medication_call_logs mcl
          JOIN medication_reminders r ON mcl.reminder_id = r.id
@@ -103,7 +104,7 @@ function handleGetActiveCalls(req, res) {
           medicationName: call.medicine_name,
           dose: call.dose,
           specialInstructions: call.special_instructions,
-          language: call.preferred_language || 'en',
+          language: call.effective_call_language || call.preferred_language || 'en',
         }),
       }));
 
@@ -196,6 +197,7 @@ router.post('/medication', authenticateToken, async (req, res) => {
     const reminder = db
       .prepare(
         `SELECT r.*, m.medicine_name, m.dose, m.special_instructions,
+                COALESCE(r.call_language, m.call_language, u.preferred_language, 'en') AS effective_call_language,
                 p.emergency_phone, u.name AS patient_name, u.phone AS patient_phone, u.preferred_language
          FROM medication_reminders r
          JOIN medications m ON r.medication_id = m.id
@@ -222,7 +224,7 @@ router.post('/medication', authenticateToken, async (req, res) => {
       .get(reminder.id);
 
     const callService = getCallService();
-    const effectiveLang = language || reminder.preferred_language || 'en';
+    const effectiveLang = language || reminder.effective_call_language || reminder.preferred_language || 'en';
     const scriptData = callService.getMedicationCallScriptData({
       patientName: reminder.patient_name,
       medicationName: reminder.medicine_name,

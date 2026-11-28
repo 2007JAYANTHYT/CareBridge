@@ -484,6 +484,87 @@ async function testCaregiverDashboardAndResolution() {
   }
 }
 
+async function testCodeConnectionAndGuardianAddTablet() {
+  console.log('\n🔑 Connection Code & Guardian Add Tablet');
+  try {
+    const codeRes = await request('GET', '/api/patients/connection-code', null, patientToken);
+    assert.strictEqual(codeRes.status, 200);
+    assert.ok(codeRes.body.connection_code && codeRes.body.connection_code.length >= 4);
+
+    const regenRes = await request('POST', '/api/patients/connection-code/regenerate', {}, patientToken);
+    assert.strictEqual(regenRes.status, 200);
+    const activeCode = regenRes.body.connection_code;
+    assert.ok(activeCode && activeCode.length >= 4);
+
+    const guardianReg = await request('POST', '/api/auth/register', {
+      name: 'Arun Guardian',
+      email: `guardian_${Date.now()}@medivox.test`,
+      password: 'Password123!',
+      role: 'caregiver',
+      preferred_language: 'en',
+    });
+    assert.strictEqual(guardianReg.status, 201);
+    const guardianToken = guardianReg.body.token;
+
+    const linkRes = await request('POST', '/api/caregiver/link-by-code', {
+      code: activeCode,
+      relationship: 'Son',
+    }, guardianToken);
+    assert.strictEqual(linkRes.status, 201);
+    assert.strictEqual(linkRes.body.patient.id, patientId);
+
+    const addTabletRes = await request('POST', '/api/medications', {
+      patient_id: patientId,
+      medicine_name: 'Metformin 500mg',
+      dose: '1 tablet',
+      timing: '08:00, 20:00',
+      frequency: 'Twice daily',
+      duration_days: 5,
+      special_instructions: 'After meals',
+      call_language: 'te',
+    }, guardianToken);
+    assert.strictEqual(addTabletRes.status, 201);
+    assert.strictEqual(addTabletRes.body.medication.medicine_name, 'Metformin 500mg');
+    assert.strictEqual(addTabletRes.body.medication.call_language, 'te');
+    assert.ok(addTabletRes.body.reminders_created >= 2);
+
+    const medId = addTabletRes.body.medication.id;
+    const remId = addTabletRes.body.reminders[0].id;
+    const langPatch = await request('PATCH', `/api/medications/${medId}/call-language`, {
+      call_language: 'hi',
+    }, guardianToken);
+    assert.strictEqual(langPatch.status, 200);
+    assert.strictEqual(langPatch.body.medication.call_language, 'hi');
+
+    const callRes = await request('POST', '/api/calls/medication', { reminder_id: remId }, patientToken);
+    assert.strictEqual(callRes.status, 201);
+    assert.strictEqual(callRes.body.script_data.language, 'hi');
+
+    const statusRes = await request('GET', '/api/auth/supabase-status');
+    assert.strictEqual(statusRes.status, 200);
+    assert.strictEqual(statusRes.body.googleEnabled, true);
+
+    const googleUrlRes = await request('GET', '/api/auth/google/url');
+    assert.strictEqual(googleUrlRes.status, 200);
+    assert.ok(googleUrlRes.body.url.includes('provider=google'));
+
+    const postGoogleRoleUser = await request('POST', '/api/auth/register', {
+      name: 'Google Role User',
+      email: `g_role_${Date.now()}@medivox.test`,
+      password: 'Password123!',
+      role: 'patient',
+      preferred_language: 'en',
+    });
+    assert.strictEqual(postGoogleRoleUser.status, 201);
+    const roleSwitchRes = await request('POST', '/api/auth/google/role', { role: 'caregiver' }, postGoogleRoleUser.body.token);
+    assert.strictEqual(roleSwitchRes.status, 200);
+    assert.strictEqual(roleSwitchRes.body.user.role, 'caregiver');
+    pass('Patient code connects Guardian, sets call language & schedule, and Google OAuth + Role selection work');
+  } catch (err) {
+    fail('Connection code & guardian add tablet', err.message);
+  }
+}
+
 async function runTests() {
   console.log('═══════════════════════════════════════════════');
   console.log('  MediVox Automated Test Suite');
@@ -509,6 +590,7 @@ async function runTests() {
     await testInAppVoiceCallWorkflow();
     await testEmergencySosAndImmediateEscalation();
     await testCaregiverDashboardAndResolution();
+    await testCodeConnectionAndGuardianAddTablet();
   } catch (err) {
     console.error(`\n  ⚠ Unexpected error: ${err.message}`);
   } finally {

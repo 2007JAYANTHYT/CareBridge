@@ -56,27 +56,20 @@ fun RecoveryPlanScreen(
                     Text(s.uploadPrescription, style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Upload a de-identified discharge summary or prescription (PDF/Image). AI extracts instructions for your verification — it never alters prescriptions.",
+                        "Upload your prescription or discharge summary (PDF or Photo). Review the extracted tablets and schedule before activating reminders.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { docPickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Choose PDF / Image", fontSize = 13.sp)
-                        }
-                        OutlinedButton(
-                            onClick = { onUploadDocument(null) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Load Demo Plan", fontSize = 13.sp)
-                        }
+                    Button(
+                        onClick = { docPickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Choose PDF or Photo", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

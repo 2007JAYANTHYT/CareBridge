@@ -79,10 +79,10 @@ function getMedicationCallScriptData({
   };
 
   const scripts = {
-    en: `Hello ${name}, this is MediVox. It's time for your ${med} (${doseText}).${instrPart.en} Press 1 or tap Taken if you have taken it. Press 2 if not taken. Press 3 to be reminded in 10 minutes. Press 4 if you have a problem taking this medicine.`,
-    te: `నమస్కారం ${name}, ఇది మెడివాక్స్. మీ ${med} (${doseText}) తీసుకునే సమయం అయింది.${instrPart.te} తీసుకుంటే 1 నొక్కండి. తీసుకోకపోతే 2 నొక్కండి. 10 నిమిషాల తర్వాత గుర్తు చేయాలంటే 3 నొక్కండి. సమస్య ఉంటే 4 నొక్కండి.`,
-    hi: `नमस्ते ${name}, यह मेडीवॉक्स है। आपकी ${med} (${doseText}) लेने का समय हो गया है।${instrPart.hi} ले ली है तो 1 दबाएं। नहीं ली तो 2 दबाएं। 10 मिनट बाद याद दिलाने के लिए 3 दबाएं। कोई समस्या हो तो 4 दबाएं।`,
-    kn: `ನಮಸ್ಕಾರ ${name}, ಇದು ಮೆಡಿವಾಕ್ಸ್. ನಿಮ್ಮ ${med} (${doseText}) ತೆಗೆದುಕೊಳ್ಳುವ ಸಮಯವಾಗಿದೆ.${instrPart.kn} ತೆಗೆದುಕೊಂಡಿದ್ದರೆ 1 ಒತ್ತಿ. ತೆಗೆದುಕೊಂಡಿಲ್ಲವಾದರೆ 2 ಒತ್ತಿ. 10 ನಿಮಿಷಗಳ ನಂತರ ನೆನಪಿಸಲು 3 ಒತ್ತಿ. ಸಮಸ್ಯೆ ಇದ್ದರೆ 4 ಒತ್ತಿ.`,
+    en: `Hello ${name}, this is MediVox. It is time to take ${med}, ${doseText}.${instrPart.en} Have you taken your medicine?`,
+    te: `నమస్కారం ${name}, ఇది మెడివాక్స్. మీ ${med}, ${doseText} తీసుకునే సమయం అయింది.${instrPart.te} మీరు మందు తీసుకున్నారా?`,
+    hi: `नमस्ते ${name}, यह मेडीवॉक्स है। आपकी ${med}, ${doseText} लेने का समय हो गया है।${instrPart.hi} क्या आपने दवा ले ली है?`,
+    kn: `ನಮಸ್ಕಾರ ${name}, ಇದು ಮೆಡಿವಾಕ್ಸ್. ನಿಮ್ಮ ${med}, ${doseText} ತೆಗೆದುಕೊಳ್ಳುವ ಸಮಯವಾಗಿದೆ.${instrPart.kn} ನೀವು ಔಷಧಿ ತೆಗೆದುಕೊಂಡಿದ್ದೀರಾ?`,
   };
 
   const confirmMessages = {

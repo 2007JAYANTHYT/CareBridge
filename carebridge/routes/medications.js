@@ -98,10 +98,11 @@ function createRemindersForMedication(medication) {
       ? new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2]))
       : new Date();
 
+  const callLang = String(medication.call_language || 'en').trim().toLowerCase().slice(0, 2) || 'en';
   const insertStmt = db.prepare(
     `INSERT INTO medication_reminders
-       (medication_id, patient_id, scheduled_time, status, retry_count, max_retries, reminder_window_start, reminder_window_end)
-     VALUES (?, ?, ?, 'pending', 0, 3, ?, ?)`
+       (medication_id, patient_id, scheduled_time, status, retry_count, max_retries, reminder_window_start, reminder_window_end, call_language)
+     VALUES (?, ?, ?, 'pending', 0, 3, ?, ?, ?)`
   );
 
   const created = [];
@@ -126,7 +127,8 @@ function createRemindersForMedication(medication) {
         medication.patient_id,
         toSqliteUtc(scheduled),
         toSqliteUtc(windowStart),
-        toSqliteUtc(windowEnd)
+        toSqliteUtc(windowEnd),
+        callLang
       );
 
       created.push({
@@ -135,6 +137,7 @@ function createRemindersForMedication(medication) {
         patient_id: medication.patient_id,
         scheduled_time: toSqliteUtc(scheduled),
         status: 'pending',
+        call_language: callLang,
         reminder_window_start: toSqliteUtc(windowStart),
         reminder_window_end: toSqliteUtc(windowEnd),
       });
@@ -339,6 +342,7 @@ router.post('/', authenticateToken, (req, res) => {
       patient_id,
       recovery_plan_id = null,
       special_instructions = null,
+      call_language = null,
     } = req.body;
 
     const resolvedPatientId = resolvePatientId(req, patient_id);
@@ -356,9 +360,28 @@ router.post('/', authenticateToken, (req, res) => {
       return res.status(400).json({ error: 'patient_id is required' });
     }
 
-    const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(resolvedPatientId);
+    const patient = db.prepare('SELECT * FROM patients WHERE id = ?').get(resolvedPatientId);
     if (!patient) {
       return res.status(404).json({ error: 'Patient not found' });
+    }
+
+    // If a Guardian/Caregiver is adding tablets, verify active consent link
+    if (req.user.role === 'caregiver') {
+      const caregiver = db.prepare('SELECT id FROM caregivers WHERE user_id = ?').get(req.user.id);
+      const rel = caregiver
+        ? db.prepare(
+            `SELECT cr.status,
+                    (SELECT granted FROM consent_records con
+                     WHERE con.patient_id = cr.patient_id AND con.caregiver_id = cr.caregiver_id AND con.revoked_at IS NULL
+                     ORDER BY con.id DESC LIMIT 1) AS granted
+             FROM caregiver_relationships cr
+             WHERE cr.caregiver_id = ? AND cr.patient_id = ? AND cr.status != 'revoked'`
+          ).get(caregiver.id, patient.id)
+        : null;
+      const hasConsent = rel && (rel.status === 'active' || rel.granted === 1);
+      if (!hasConsent) {
+        return res.status(403).json({ error: 'Patient consent or connection code required before adding tablets' });
+      }
     }
 
     if (recovery_plan_id !== null && recovery_plan_id !== undefined) {
@@ -379,12 +402,19 @@ router.post('/', authenticateToken, (req, res) => {
       endDate = endObj.toISOString().slice(0, 10);
     }
 
+    const patientLangRow = db
+      .prepare('SELECT u.preferred_language FROM patients p JOIN users u ON p.user_id = u.id WHERE p.id = ?')
+      .get(patient.id);
+    const resolvedCallLanguage = ['en', 'te', 'hi', 'kn'].includes(String(call_language || '').trim().toLowerCase().slice(0, 2))
+      ? String(call_language).trim().toLowerCase().slice(0, 2)
+      : (patientLangRow && patientLangRow.preferred_language) || 'en';
+
     const tx = db.transaction(() => {
       const insertMed = db
         .prepare(
           `INSERT INTO medications
-             (recovery_plan_id, patient_id, medicine_name, dose, timing, frequency, duration_days, start_date, end_date, special_instructions, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+             (recovery_plan_id, patient_id, medicine_name, dose, timing, frequency, duration_days, start_date, end_date, special_instructions, call_language, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
         )
         .run(
           recovery_plan_id || null,
@@ -396,7 +426,8 @@ router.post('/', authenticateToken, (req, res) => {
           resolvedDays,
           resolvedStartDate,
           endDate,
-          special_instructions ? String(special_instructions).trim() : null
+          special_instructions ? String(special_instructions).trim() : null,
+          resolvedCallLanguage
         );
 
       const medication = db
@@ -408,6 +439,20 @@ router.post('/', authenticateToken, (req, res) => {
     });
 
     const { medication, reminders } = tx();
+
+    if (req.user.role === 'caregiver' && patient.user_id) {
+      const cgUser = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.id);
+      const addedBy = (cgUser && cgUser.name) || 'Your guardian';
+      db.prepare(
+        `INSERT INTO notifications (user_id, type, title, message, related_event_type, related_event_id)
+         VALUES (?, 'medication_added', ?, ?, 'medication', ?)`
+      ).run(
+        patient.user_id,
+        'New Tablet Added by Guardian',
+        `${addedBy} added ${medication.medicine_name} (${medication.dose}) at ${medication.timing}.`,
+        medication.id
+      );
+    }
 
     return res.status(201).json({
       message: 'Medication and reminders created successfully',
@@ -666,6 +711,68 @@ router.post('/:id/problem', authenticateToken, (req, res) => {
   } catch (err) {
     console.error('Report medication problem error:', err);
     return res.status(500).json({ error: 'Failed to report medication problem' });
+  }
+});
+
+/**
+ * PATCH /api/medications/:id/call-language
+ * Update the AI call language for a scheduled medicine & its future pending reminders.
+ */
+router.patch('/:id/call-language', authenticateToken, (req, res) => {
+  try {
+    const medId = parseInt(req.params.id, 10);
+    const med = db.prepare('SELECT * FROM medications WHERE id = ?').get(medId);
+    if (!med) return res.status(404).json({ error: 'Medication not found' });
+
+    if (req.user.role === 'caregiver') {
+      const cg = db.prepare('SELECT id FROM caregivers WHERE user_id = ?').get(req.user.id);
+      const rel = cg
+        ? db.prepare("SELECT status FROM caregiver_relationships WHERE caregiver_id = ? AND patient_id = ? AND status = 'active'").get(cg.id, med.patient_id)
+        : null;
+      if (!rel) return res.status(403).json({ error: 'Active patient consent required' });
+    }
+
+    const lang = String(req.body.call_language || req.body.language || 'en').trim().toLowerCase().slice(0, 2);
+    if (!['en', 'te', 'hi', 'kn'].includes(lang)) {
+      return res.status(400).json({ error: 'Supported call languages: en, te, hi, kn' });
+    }
+
+    db.prepare('UPDATE medications SET call_language = ? WHERE id = ?').run(lang, medId);
+    db.prepare("UPDATE medication_reminders SET call_language = ?, updated_at = CURRENT_TIMESTAMP WHERE medication_id = ? AND status IN ('pending', 'snoozed')").run(lang, medId);
+
+    const updated = db.prepare('SELECT * FROM medications WHERE id = ?').get(medId);
+    return res.json({ message: 'Medicine call language updated', medication: updated });
+  } catch (err) {
+    console.error('Update medicine call language error:', err);
+    return res.status(500).json({ error: 'Failed to update call language' });
+  }
+});
+
+/**
+ * DELETE /api/medications/:id
+ * Stop/remove a medicine from the patient's active schedule and cancel pending reminders.
+ */
+router.delete('/:id', authenticateToken, (req, res) => {
+  try {
+    const medId = parseInt(req.params.id, 10);
+    const med = db.prepare('SELECT * FROM medications WHERE id = ?').get(medId);
+    if (!med) return res.status(404).json({ error: 'Medication not found' });
+
+    if (req.user.role === 'caregiver') {
+      const cg = db.prepare('SELECT id FROM caregivers WHERE user_id = ?').get(req.user.id);
+      const rel = cg
+        ? db.prepare("SELECT status FROM caregiver_relationships WHERE caregiver_id = ? AND patient_id = ? AND status = 'active'").get(cg.id, med.patient_id)
+        : null;
+      if (!rel) return res.status(403).json({ error: 'Active patient consent required' });
+    }
+
+    db.prepare('UPDATE medications SET is_active = 0 WHERE id = ?').run(medId);
+    db.prepare("UPDATE medication_reminders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE medication_id = ? AND status IN ('pending', 'snoozed')").run(medId);
+
+    return res.json({ message: 'Medicine removed from schedule' });
+  } catch (err) {
+    console.error('Delete medication schedule error:', err);
+    return res.status(500).json({ error: 'Failed to remove medicine' });
   }
 });
 

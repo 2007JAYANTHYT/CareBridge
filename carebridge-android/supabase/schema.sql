@@ -16,9 +16,12 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     blood_group TEXT,
     allergies TEXT,
     medical_conditions TEXT,
+    connection_code TEXT UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS connection_code TEXT UNIQUE;
 
 -- 2. Caregiver-Patient relationships & consent
 CREATE TABLE IF NOT EXISTS public.caregiver_relationships (
@@ -73,6 +76,7 @@ CREATE TABLE IF NOT EXISTS public.medications (
     frequency TEXT,
     duration_days INT NOT NULL DEFAULT 7,
     special_instructions TEXT,
+    call_language TEXT NOT NULL DEFAULT 'en',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -85,6 +89,7 @@ CREATE TABLE IF NOT EXISTS public.medication_reminders (
     medicine_name TEXT NOT NULL,
     dose TEXT NOT NULL,
     special_instructions TEXT,
+    call_language TEXT NOT NULL DEFAULT 'en',
     scheduled_time TIMESTAMPTZ NOT NULL,
     reminder_window_end TIMESTAMPTZ,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'calling', 'completed', 'missed', 'snoozed', 'cancelled')),
@@ -95,6 +100,9 @@ CREATE TABLE IF NOT EXISTS public.medication_reminders (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.medications ADD COLUMN IF NOT EXISTS call_language TEXT NOT NULL DEFAULT 'en';
+ALTER TABLE public.medication_reminders ADD COLUMN IF NOT EXISTS call_language TEXT NOT NULL DEFAULT 'en';
 
 -- 7. Medication Voice Call Logs
 CREATE TABLE IF NOT EXISTS public.medication_call_logs (
@@ -173,14 +181,19 @@ ALTER TABLE public.emergency_call_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 
 -- Permissive authenticated policies for MediVox patient/caregiver workflows
+DROP POLICY IF EXISTS "Profiles readable by authenticated" ON public.profiles;
 CREATE POLICY "Profiles readable by authenticated" ON public.profiles FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Users insert own profile" ON public.profiles;
 CREATE POLICY "Users insert own profile" ON public.profiles FOR INSERT TO authenticated WITH CHECK (auth.uid() = id);
+DROP POLICY IF EXISTS "Users update own profile" ON public.profiles;
 CREATE POLICY "Users update own profile" ON public.profiles FOR UPDATE TO authenticated USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Caregiver links access" ON public.caregiver_relationships;
 CREATE POLICY "Caregiver links access" ON public.caregiver_relationships FOR ALL TO authenticated
     USING (auth.uid() = patient_id OR auth.uid() = caregiver_id)
     WITH CHECK (auth.uid() = patient_id OR auth.uid() = caregiver_id);
 
+DROP POLICY IF EXISTS "Contacts patient and consented caregiver" ON public.emergency_contacts;
 CREATE POLICY "Contacts patient and consented caregiver" ON public.emergency_contacts FOR ALL TO authenticated
     USING (
         auth.uid() = patient_id OR EXISTS (
@@ -188,8 +201,14 @@ CREATE POLICY "Contacts patient and consented caregiver" ON public.emergency_con
             WHERE cr.patient_id = emergency_contacts.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
         )
     )
-    WITH CHECK (auth.uid() = patient_id);
+    WITH CHECK (
+        auth.uid() = patient_id OR EXISTS (
+            SELECT 1 FROM public.caregiver_relationships cr
+            WHERE cr.patient_id = emergency_contacts.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
+        )
+    );
 
+DROP POLICY IF EXISTS "Recovery plans patient and consented caregiver" ON public.recovery_plans;
 CREATE POLICY "Recovery plans patient and consented caregiver" ON public.recovery_plans FOR ALL TO authenticated
     USING (
         auth.uid() = patient_id OR EXISTS (
@@ -197,8 +216,14 @@ CREATE POLICY "Recovery plans patient and consented caregiver" ON public.recover
             WHERE cr.patient_id = recovery_plans.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
         )
     )
-    WITH CHECK (auth.uid() = patient_id);
+    WITH CHECK (
+        auth.uid() = patient_id OR EXISTS (
+            SELECT 1 FROM public.caregiver_relationships cr
+            WHERE cr.patient_id = recovery_plans.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
+        )
+    );
 
+DROP POLICY IF EXISTS "Medications patient and consented caregiver" ON public.medications;
 CREATE POLICY "Medications patient and consented caregiver" ON public.medications FOR ALL TO authenticated
     USING (
         auth.uid() = patient_id OR EXISTS (
@@ -206,8 +231,14 @@ CREATE POLICY "Medications patient and consented caregiver" ON public.medication
             WHERE cr.patient_id = medications.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
         )
     )
-    WITH CHECK (auth.uid() = patient_id);
+    WITH CHECK (
+        auth.uid() = patient_id OR EXISTS (
+            SELECT 1 FROM public.caregiver_relationships cr
+            WHERE cr.patient_id = medications.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
+        )
+    );
 
+DROP POLICY IF EXISTS "Reminders patient and consented caregiver" ON public.medication_reminders;
 CREATE POLICY "Reminders patient and consented caregiver" ON public.medication_reminders FOR ALL TO authenticated
     USING (
         auth.uid() = patient_id OR EXISTS (
@@ -215,8 +246,14 @@ CREATE POLICY "Reminders patient and consented caregiver" ON public.medication_r
             WHERE cr.patient_id = medication_reminders.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
         )
     )
-    WITH CHECK (auth.uid() = patient_id);
+    WITH CHECK (
+        auth.uid() = patient_id OR EXISTS (
+            SELECT 1 FROM public.caregiver_relationships cr
+            WHERE cr.patient_id = medication_reminders.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
+        )
+    );
 
+DROP POLICY IF EXISTS "Call logs patient and consented caregiver" ON public.medication_call_logs;
 CREATE POLICY "Call logs patient and consented caregiver" ON public.medication_call_logs FOR ALL TO authenticated
     USING (
         auth.uid() = patient_id OR EXISTS (
@@ -224,8 +261,14 @@ CREATE POLICY "Call logs patient and consented caregiver" ON public.medication_c
             WHERE cr.patient_id = medication_call_logs.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
         )
     )
-    WITH CHECK (auth.uid() = patient_id);
+    WITH CHECK (
+        auth.uid() = patient_id OR EXISTS (
+            SELECT 1 FROM public.caregiver_relationships cr
+            WHERE cr.patient_id = medication_call_logs.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
+        )
+    );
 
+DROP POLICY IF EXISTS "Emergency events patient and consented caregiver" ON public.emergency_events;
 CREATE POLICY "Emergency events patient and consented caregiver" ON public.emergency_events FOR ALL TO authenticated
     USING (
         auth.uid() = patient_id OR EXISTS (
@@ -238,13 +281,17 @@ CREATE POLICY "Emergency events patient and consented caregiver" ON public.emerg
         WHERE cr.patient_id = emergency_events.patient_id AND cr.caregiver_id = auth.uid() AND cr.consent_granted = TRUE
     ));
 
+DROP POLICY IF EXISTS "Emergency call logs access" ON public.emergency_call_logs;
 CREATE POLICY "Emergency call logs access" ON public.emergency_call_logs FOR ALL TO authenticated
     USING (true) WITH CHECK (true);
 
+DROP POLICY IF EXISTS "Notifications own user or caregiver insert" ON public.notifications;
 CREATE POLICY "Notifications own user or caregiver insert" ON public.notifications FOR SELECT TO authenticated
     USING (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Notifications insert authenticated" ON public.notifications;
 CREATE POLICY "Notifications insert authenticated" ON public.notifications FOR INSERT TO authenticated
     WITH CHECK (true);
+DROP POLICY IF EXISTS "Notifications update own" ON public.notifications;
 CREATE POLICY "Notifications update own" ON public.notifications FOR UPDATE TO authenticated
     USING (auth.uid() = user_id);
 
@@ -253,7 +300,9 @@ INSERT INTO storage.buckets (id, name, public)
 VALUES ('recovery-docs', 'recovery-docs', false)
 ON CONFLICT (id) DO NOTHING;
 
+DROP POLICY IF EXISTS "Authenticated upload recovery docs" ON storage.objects;
 CREATE POLICY "Authenticated upload recovery docs" ON storage.objects FOR INSERT TO authenticated
     WITH CHECK (bucket_id = 'recovery-docs');
+DROP POLICY IF EXISTS "Authenticated read recovery docs" ON storage.objects;
 CREATE POLICY "Authenticated read recovery docs" ON storage.objects FOR SELECT TO authenticated
     USING (bucket_id = 'recovery-docs');

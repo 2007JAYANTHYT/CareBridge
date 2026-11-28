@@ -197,7 +197,7 @@ function renderExtractedPlan(plan) {
     } else if (ext === 'pdf') {
       docPreviewContent.innerHTML = `<p>📄 <strong>${escapeHtml(plan.original_file)}</strong></p><a href="/uploads/${escapeHtml(plan.original_file)}" target="_blank" class="btn btn-sm btn-outline mt-1">Open PDF</a>`;
     } else {
-      docPreviewContent.innerHTML = `<p>📄 <strong>${escapeHtml(plan.original_file)}</strong> (Demo / De-identified Document)</p>`;
+      docPreviewContent.innerHTML = `<p>📄 <strong>${escapeHtml(plan.original_file)}</strong> (Uploaded Document)</p>`;
     }
   }
 

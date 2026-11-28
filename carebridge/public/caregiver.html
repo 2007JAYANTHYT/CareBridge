@@ -111,9 +111,19 @@
       <!-- Left Column -->
       <div class="dashboard-col-main">
         <section id="caregiverMedSchedule" class="card section-card">
-          <div class="section-card-header">
-            <h2 class="section-card-title" data-i18n="caregiver_med_schedule_title">Today's Medication Schedule</h2>
+          <div class="section-card-header" style="flex-wrap:wrap; gap:8px;">
+            <h2 class="section-card-title" data-i18n="caregiver_med_schedule_title">Medicine Schedule &amp; Reminders</h2>
+            <div class="flex gap-1" style="align-items:center; flex-wrap:wrap;">
+              <select id="caregiverPatientCallLangSelect" class="form-control hidden" style="width:auto; min-width:130px; padding:4px 8px; font-size:0.85rem;" aria-label="Patient Call Language">
+                <option value="en">🗣️ English</option>
+                <option value="te">🗣️ తెలుగు</option>
+                <option value="hi">🗣️ हिंदी</option>
+                <option value="kn">🗣️ ಕನ್ನಡ</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm hidden" id="addTabletCaregiverBtn">+ Add Medicine</button>
+            </div>
           </div>
+          <div id="caregiverScheduleRules" class="medications-list mb-2"></div>
           <div id="caregiverMedList" class="medications-list">
             <p class="empty-state" data-i18n="no_patient_meds">Select a patient to view today's medication schedule.</p>
           </div>

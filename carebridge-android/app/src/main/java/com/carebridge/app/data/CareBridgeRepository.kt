@@ -17,6 +17,7 @@ class CareBridgeRepository(context: Context) {
 
     private val localDb = LocalDatabaseHelper(context.applicationContext)
     private val supabase = SupabaseApi()
+    private val authPrefs = context.applicationContext.getSharedPreferences("medivox_auth_prefs", Context.MODE_PRIVATE)
 
     val isCloudMode: Boolean get() = supabase.isConfigured
 
@@ -41,6 +42,63 @@ class CareBridgeRepository(context: Context) {
         } else {
             localDb.loginUser(email, password)
         }
+    }
+
+    suspend fun sendEmailOtp(email: String, role: UserRole, language: AppLanguage): String = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim().lowercase()
+        if (!isCloudMode) {
+            throw IllegalStateException("Email verification is not configured on this device yet. Please use Password Sign-In or Create Account.")
+        }
+        supabase.sendEmailOtp(cleanEmail, role, language)
+        "Verification code sent to $cleanEmail. Check your email inbox or spam."
+    }
+
+    suspend fun verifyEmailOtp(email: String, code: String, role: UserRole, language: AppLanguage): UserProfile =
+        withContext(Dispatchers.IO) {
+            val cleanEmail = email.trim().lowercase()
+            if (!isCloudMode) {
+                throw IllegalStateException("Email verification is not configured on this device yet.")
+            }
+            supabase.verifyEmailOtp(cleanEmail, code, role, language)
+        }
+
+    fun prepareGoogleSignInUrl(role: UserRole, language: AppLanguage): String? {
+        if (!isCloudMode) return null
+        val verifier = SupabaseAuthHelper.generateCodeVerifier()
+        authPrefs.edit()
+            .putString("pending_pkce_verifier", verifier)
+            .putString("pending_oauth_role", role.value)
+            .putString("pending_oauth_lang", language.code)
+            .apply()
+        return supabase.buildGoogleAuthorizeUrl(verifier)
+    }
+
+    suspend fun completeOAuthCallback(callbackUri: String): UserProfile = withContext(Dispatchers.IO) {
+        if (!isCloudMode) {
+            throw IllegalStateException("Google Sign-In is not configured on this device yet.")
+        }
+        val verifier = authPrefs.getString("pending_pkce_verifier", null)
+        val role = UserRole.from(authPrefs.getString("pending_oauth_role", UserRole.PATIENT.value))
+        val lang = AppLanguage.from(authPrefs.getString("pending_oauth_lang", AppLanguage.EN.code))
+        authPrefs.edit().remove("pending_pkce_verifier").apply()
+        supabase.completeOAuthCallback(callbackUri, verifier, role, lang)
+    }
+
+    suspend fun isGoogleProviderEnabled(): Boolean = withContext(Dispatchers.IO) {
+        if (!isCloudMode) return@withContext false
+        supabase.isGoogleProviderEnabled()
+    }
+
+    suspend fun updateUserRole(user: UserProfile, role: UserRole): UserProfile = withContext(Dispatchers.IO) {
+        if (isCloudMode) {
+            supabase.updateUserRole(user, role)
+        } else {
+            user.copy(role = role)
+        }
+    }
+
+    suspend fun loginLocalGoogleDemo(role: UserRole, language: AppLanguage): UserProfile = withContext(Dispatchers.IO) {
+        throw IllegalStateException("Google Sign-In requires Supabase Cloud OAuth setup. Please sign in with email and password or create an account.")
     }
 
     suspend fun updateLanguage(user: UserProfile, language: AppLanguage) = withContext(Dispatchers.IO) {
@@ -103,7 +161,8 @@ class CareBridgeRepository(context: Context) {
         user: UserProfile,
         fileName: String,
         fileBytes: ByteArray?,
-        mimeType: String
+        mimeType: String,
+        targetPatientId: String = user.id
     ): RecoveryPlan = withContext(Dispatchers.IO) {
         var storageUrl = ""
         if (isCloudMode && user.accessToken.isNotBlank() && fileBytes != null) {
@@ -112,11 +171,11 @@ class CareBridgeRepository(context: Context) {
             }
         }
 
-        val extracted = GeminiExtractor.extractRecoveryPlan(user.id, fileName, fileBytes, mimeType, storageUrl)
+        val extracted = GeminiExtractor.extractRecoveryPlan(targetPatientId, fileName, fileBytes, mimeType, storageUrl)
 
         if (isCloudMode && user.accessToken.isNotBlank()) {
             val payload = JSONObject().apply {
-                put("patient_id", user.id)
+                put("patient_id", targetPatientId)
                 put("file_name", extracted.fileName)
                 put("storage_url", storageUrl)
                 put("doctor_name", extracted.doctorName)
@@ -208,17 +267,19 @@ class CareBridgeRepository(context: Context) {
                 val reminders = mutableListOf<MedicationReminder>()
                 val now = System.currentTimeMillis()
                 plan.medications.forEachIndexed { idx, med ->
+                    val medLang = med.callLanguage.ifBlank { user.preferredLanguage.code }
                     val medRow = supabase.postRest(
                         "medications",
                         JSONObject().apply {
                             put("recovery_plan_id", plan.id)
-                            put("patient_id", user.id)
+                            put("patient_id", plan.patientId)
                             put("medicine_name", med.medicineName)
                             put("dose", med.dose)
                             put("timing", med.timing)
                             put("frequency", med.frequency)
                             put("duration_days", med.durationDays)
                             put("special_instructions", med.specialInstructions)
+                            put("call_language", medLang)
                         },
                         user.accessToken
                     )
@@ -229,10 +290,11 @@ class CareBridgeRepository(context: Context) {
                         "medication_reminders",
                         JSONObject().apply {
                             put("medication_id", medId)
-                            put("patient_id", user.id)
+                            put("patient_id", plan.patientId)
                             put("medicine_name", med.medicineName)
                             put("dose", med.dose)
                             put("special_instructions", med.specialInstructions)
+                            put("call_language", medLang)
                             put("scheduled_time", Instant.ofEpochMilli(schedMs).toString())
                             put("reminder_window_end", Instant.ofEpochMilli(winEndMs).toString())
                             put("status", "pending")
@@ -241,7 +303,17 @@ class CareBridgeRepository(context: Context) {
                     )
                     val remId = if (remRow.length() > 0) remRow.getJSONObject(0).optLong("id") else 0L
                     reminders.add(
-                        MedicationReminder(remId, medId, user.id, med.medicineName, med.dose, med.specialInstructions, schedMs, winEndMs)
+                        MedicationReminder(
+                            id = remId,
+                            medicationId = medId,
+                            patientId = plan.patientId,
+                            medicineName = med.medicineName,
+                            dose = med.dose,
+                            specialInstructions = med.specialInstructions,
+                            callLanguage = medLang,
+                            scheduledTimeMillis = schedMs,
+                            windowEndMillis = winEndMs
+                        )
                     )
                 }
                 reminders
@@ -265,6 +337,7 @@ class CareBridgeRepository(context: Context) {
                         medicineName = o.optString("medicine_name"),
                         dose = o.optString("dose"),
                         specialInstructions = o.optString("special_instructions"),
+                        callLanguage = o.optString("call_language", "en").ifBlank { "en" },
                         scheduledTimeMillis = schedMs,
                         windowEndMillis = winMs,
                         status = o.optString("status", "pending"),
@@ -620,9 +693,10 @@ class CareBridgeRepository(context: Context) {
                         bloodGroup = p.optString("blood_group", "O+"),
                         allergies = p.optString("allergies", "None"),
                         caregiverId = user.id,
-                        relationship = o.optString("relationship", "Caregiver"),
+                        relationship = o.optString("relationship", "Guardian"),
                         status = o.optString("status"),
-                        consentGranted = o.optBoolean("consent_granted", false)
+                        consentGranted = o.optBoolean("consent_granted", false),
+                        preferredLanguage = AppLanguage.from(p.optString("preferred_language", "en"))
                     )
                 }
             } else {
@@ -659,6 +733,244 @@ class CareBridgeRepository(context: Context) {
             localDb.linkPatientByEmail(user.id, patientEmail)
         }
     }
+
+    suspend fun regenerateConnectionCode(user: UserProfile): String = withContext(Dispatchers.IO) {
+        val code = if (isCloudMode && user.accessToken.isNotBlank()) {
+            val newCode = SupabaseAuthHelper.generateConnectionCode()
+            supabase.patchRest(
+                "profiles?id=eq.${user.id}",
+                JSONObject().put("connection_code", newCode),
+                user.accessToken
+            )
+            newCode
+        } else {
+            localDb.regenerateConnectionCode(user.id)
+        }
+        code
+    }
+
+    suspend fun linkPatientByCode(
+        user: UserProfile,
+        rawCode: String,
+        relationship: String = "Family Guardian"
+    ): CaregiverPatientLink = withContext(Dispatchers.IO) {
+        val normalized = SupabaseAuthHelper.normalizeConnectionCode(rawCode)
+        if (normalized.length < 4) {
+            throw IllegalArgumentException("Please enter a valid 6-character patient connection code")
+        }
+        val relLabel = relationship.trim().ifBlank { "Family Guardian" }
+
+        if (isCloudMode && user.accessToken.isNotBlank()) {
+            val profs = supabase.getRest("profiles?connection_code=eq.$normalized&role=eq.patient", user.accessToken)
+            if (profs.length() == 0) {
+                throw IllegalArgumentException("No patient found with connection code $normalized")
+            }
+            val p = profs.getJSONObject(0)
+            val pId = p.getString("id")
+            val existing = supabase.getRest(
+                "caregiver_relationships?patient_id=eq.$pId&caregiver_id=eq.${user.id}",
+                user.accessToken
+            )
+            val relId = if (existing.length() > 0) {
+                val id = existing.getJSONObject(0).optLong("id")
+                supabase.patchRest(
+                    "caregiver_relationships?id=eq.$id",
+                    JSONObject().apply {
+                        put("relationship", relLabel)
+                        put("status", "active")
+                        put("consent_granted", true)
+                    },
+                    user.accessToken
+                )
+                id
+            } else {
+                val created = supabase.postRest(
+                    "caregiver_relationships",
+                    JSONObject().apply {
+                        put("caregiver_id", user.id)
+                        put("patient_id", pId)
+                        put("relationship", relLabel)
+                        put("status", "active")
+                        put("consent_granted", true)
+                    },
+                    user.accessToken
+                )
+                if (created.length() > 0) created.getJSONObject(0).optLong("id") else 0L
+            }
+            runCatching {
+                supabase.postRest(
+                    "notifications",
+                    JSONObject().apply {
+                        put("user_id", pId)
+                        put("type", "consent_request")
+                        put("title", "Guardian Connected via Code")
+                        put("message", "${user.name} ($relLabel) connected with your code and can now help manage tablets & alerts.")
+                    },
+                    user.accessToken
+                )
+            }
+            CaregiverPatientLink(
+                relationshipId = relId,
+                patientId = pId,
+                patientName = p.optString("name", "Patient"),
+                patientEmail = p.optString("email"),
+                patientPhone = p.optString("phone"),
+                bloodGroup = p.optString("blood_group", "O+"),
+                allergies = p.optString("allergies", "None"),
+                caregiverId = user.id,
+                relationship = relLabel,
+                status = "active",
+                consentGranted = true,
+                preferredLanguage = AppLanguage.from(p.optString("preferred_language", "en"))
+            )
+        } else {
+            localDb.linkPatientByConnectionCode(user.id, user.name, normalized, relLabel)
+        }
+    }
+
+    suspend fun addMedicationForPatient(
+        user: UserProfile,
+        patientId: String,
+        med: ExtractedMedication
+    ): MedicationReminder = withContext(Dispatchers.IO) {
+        val cleanName = med.medicineName.trim()
+        if (cleanName.isBlank()) throw IllegalArgumentException("Medicine name is required")
+        val cleanDose = med.dose.trim().ifBlank { "1 tablet" }
+        val cleanTiming = med.timing.trim().ifBlank { "08:00" }
+        val cleanFreq = med.frequency.trim().ifBlank { "Daily" }
+        val cleanInstr = med.specialInstructions.trim()
+        val callLang = AppLanguage.from(med.callLanguage).code
+        val days = med.durationDays.coerceIn(1, 90)
+        val slotTimes = LocalDatabaseHelper.computeScheduleTimestamps(cleanTiming, days)
+
+        val reminder = if (isCloudMode && user.accessToken.isNotBlank()) {
+            val medRows = supabase.postRest(
+                "medications",
+                JSONObject().apply {
+                    put("patient_id", patientId)
+                    put("medicine_name", cleanName)
+                    put("dose", cleanDose)
+                    put("timing", cleanTiming)
+                    put("frequency", cleanFreq)
+                    put("duration_days", days)
+                    put("special_instructions", cleanInstr)
+                    put("call_language", callLang)
+                    put("is_active", true)
+                },
+                user.accessToken
+            )
+            val medId = if (medRows.length() > 0) medRows.getJSONObject(0).optLong("id") else 0L
+            val now = System.currentTimeMillis()
+            val remBatch = JSONArray()
+            slotTimes.forEach { schedMs ->
+                val winEnd = maxOf(schedMs, now) + 2 * 60 * 60 * 1000L
+                remBatch.put(JSONObject().apply {
+                    put("medication_id", medId)
+                    put("patient_id", patientId)
+                    put("medicine_name", cleanName)
+                    put("dose", cleanDose)
+                    put("special_instructions", cleanInstr)
+                    put("call_language", callLang)
+                    put("scheduled_time", Instant.ofEpochMilli(schedMs).toString())
+                    put("reminder_window_end", Instant.ofEpochMilli(winEnd).toString())
+                    put("status", "pending")
+                })
+            }
+            val remRows = supabase.postRestArray("medication_reminders", remBatch, user.accessToken)
+            val firstSched = slotTimes.firstOrNull() ?: now
+            val firstWin = maxOf(firstSched, now) + 2 * 60 * 60 * 1000L
+            val remId = if (remRows.length() > 0) remRows.getJSONObject(0).optLong("id") else 0L
+            MedicationReminder(remId, medId, patientId, cleanName, cleanDose, cleanInstr, callLang, firstSched, firstWin)
+        } else {
+            localDb.addMedicationForPatient(
+                patientId,
+                ExtractedMedication(cleanName, cleanDose, cleanTiming, cleanFreq, days, cleanInstr, callLang)
+            )
+        }
+
+        if (user.id != patientId) {
+            val langNative = AppLanguage.from(callLang).nativeName
+            val title = "New Medicine Scheduled"
+            val msg = "${user.name} scheduled $cleanName ($cleanDose) at $cleanTiming for $days day(s) • Call language: $langNative."
+            if (isCloudMode && user.accessToken.isNotBlank()) {
+                runCatching {
+                    supabase.postRest(
+                        "notifications",
+                        JSONObject().apply {
+                            put("user_id", patientId)
+                            put("type", "medication_added")
+                            put("title", title)
+                            put("message", msg)
+                        },
+                        user.accessToken
+                    )
+                }
+            } else {
+                localDb.createNotification(patientId, "medication_added", title, msg)
+            }
+        }
+        reminder
+    }
+
+    suspend fun getMedicationSchedule(user: UserProfile, patientId: String = user.id): List<MedicationScheduleItem> =
+        withContext(Dispatchers.IO) {
+            if (isCloudMode && user.accessToken.isNotBlank()) {
+                val arr = supabase.getRest("medications?patient_id=eq.$patientId&is_active=eq.true&order=id.desc", user.accessToken)
+                (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    MedicationScheduleItem(
+                        id = o.optLong("id"),
+                        patientId = o.optString("patient_id", patientId),
+                        medicineName = o.optString("medicine_name"),
+                        dose = o.optString("dose", "1 tablet"),
+                        timing = o.optString("timing", "08:00"),
+                        frequency = o.optString("frequency", "Daily"),
+                        durationDays = o.optInt("duration_days", 7),
+                        specialInstructions = o.optString("special_instructions", ""),
+                        callLanguage = AppLanguage.from(o.optString("call_language", "en")),
+                        isActive = o.optBoolean("is_active", true)
+                    )
+                }
+            } else {
+                localDb.getMedicationsSchedule(patientId)
+            }
+        }
+
+    suspend fun updateMedicationCallLanguage(user: UserProfile, medicationId: Long, callLang: AppLanguage) =
+        withContext(Dispatchers.IO) {
+            if (isCloudMode && user.accessToken.isNotBlank()) {
+                supabase.patchRest(
+                    "medications?id=eq.$medicationId",
+                    JSONObject().put("call_language", callLang.code),
+                    user.accessToken
+                )
+                supabase.patchRest(
+                    "medication_reminders?medication_id=eq.$medicationId&status=in.(pending,snoozed)",
+                    JSONObject().put("call_language", callLang.code),
+                    user.accessToken
+                )
+            } else {
+                localDb.updateMedicationCallLanguage(medicationId, callLang)
+            }
+        }
+
+    suspend fun removeMedicationSchedule(user: UserProfile, medicationId: Long) =
+        withContext(Dispatchers.IO) {
+            if (isCloudMode && user.accessToken.isNotBlank()) {
+                supabase.patchRest(
+                    "medications?id=eq.$medicationId",
+                    JSONObject().put("is_active", false),
+                    user.accessToken
+                )
+                supabase.patchRest(
+                    "medication_reminders?medication_id=eq.$medicationId&status=in.(pending,snoozed)",
+                    JSONObject().put("status", "cancelled"),
+                    user.accessToken
+                )
+            } else {
+                localDb.deactivateMedicationSchedule(medicationId)
+            }
+        }
 
     suspend fun getNotifications(user: UserProfile): List<AppNotification> = withContext(Dispatchers.IO) {
         if (isCloudMode && user.accessToken.isNotBlank()) {

@@ -473,17 +473,17 @@ function generateCallScript(medication, language = 'en', patientName = 'Patient'
   }
 
   const instructionsMap = {
-    en: specialInstructions ? ` Please remember: ${specialInstructions}.` : '',
-    te: specialInstructions ? ` దయచేసి గమనించండి: ${specialInstructions}.` : '',
-    hi: specialInstructions ? ` कृपया ध्यान दें: ${specialInstructions}।` : '',
-    kn: specialInstructions ? ` ದಯವಿಟ್ಟು ಗಮನಿಸಿ: ${specialInstructions}.` : '',
+    en: specialInstructions ? ` Please remember, ${specialInstructions}.` : '',
+    te: specialInstructions ? ` దయచేసి గమనించండి, ${specialInstructions}.` : '',
+    hi: specialInstructions ? ` कृपया ध्यान दें, ${specialInstructions}।` : '',
+    kn: specialInstructions ? ` ದಯವಿಟ್ಟು ಗಮನಿಸಿ, ${specialInstructions}.` : '',
   };
 
   const scripts = {
-    en: `Hello ${name}, this is MediVox. It's time for your ${medicineName} - ${dose}.${instructionsMap.en} Press 1 if you have taken it. Press 2 if not taken. Press 3 to be reminded in 10 minutes. Press 4 if you have a problem.`,
-    te: `నమస్కారం ${name}, ఇది మెడివాక్స్. మీ ${medicineName} - ${dose} తీసుకునే సమయం.${instructionsMap.te} తీసుకుంటే 1 నొక్కండి. తీసుకోకపోతే 2 నొక్కండి. 10 నిమిషాల తర్వాత గుర్తు చేయాలంటే 3 నొక్కండి. సమస్య ఉంటే 4 నొక్కండి.`,
-    hi: `नमस्ते ${name}, यह मेडीवॉक्स है। आपकी ${medicineName} - ${dose} लेने का समय है।${instructionsMap.hi} ली है तो 1 दबाएं। नहीं ली तो 2 दबाएं। 10 मिनट बाद याद दिलाने के लिए 3 दबाएं। कोई समस्या हो तो 4 दबाएं।`,
-    kn: `ನಮಸ್ಕಾರ ${name}, ಇದು ಮೆಡಿವಾಕ್ಸ್. ನಿಮ್ಮ ${medicineName} - ${dose} ತೆಗೆದುಕೊಳ್ಳುವ ಸಮಯ.${instructionsMap.kn} ತೆಗೆದುಕೊಂಡಿದ್ದರೆ 1 ಒತ್ತಿ. ತೆಗೆದುಕೊಂಡಿಲ್ಲವಾದರೆ 2 ಒತ್ತಿ. 10 ನಿಮಿಷಗಳ ನಂತರ ನೆನಪಿಸಲು 3 ಒತ್ತಿ. ಸಮಸ್ಯೆ ಇದ್ದರೆ 4 ಒತ್ತಿ.`,
+    en: `Hello ${name}, this is MediVox. It is time to take ${medicineName}, ${dose}.${instructionsMap.en} Have you taken your medicine?`,
+    te: `నమస్కారం ${name}, ఇది మెడివాక్స్. మీ ${medicineName}, ${dose} తీసుకునే సమయం అయింది.${instructionsMap.te} మీరు మందు తీసుకున్నారా?`,
+    hi: `नमस्ते ${name}, यह मेडीवॉक्स है। अब आपकी ${medicineName}, ${dose} लेने का समय हो गया है।${instructionsMap.hi} क्या आपने दवा ले ली है?`,
+    kn: `ನಮಸ್ಕಾರ ${name}, ಇದು ಮೆಡಿವಾಕ್ಸ್. ನಿಮ್ಮ ${medicineName}, ${dose} ತೆಗೆದುಕೊಳ್ಳುವ ಸಮಯವಾಗಿದೆ.${instructionsMap.kn} ನೀವು ಔಷಧಿ ತೆಗೆದುಕೊಂಡಿದ್ದೀರಾ?`,
   };
 
   return scripts[lang] || scripts.en;

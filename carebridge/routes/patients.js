@@ -1,6 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const { db } = require('../database/db');
+const { db, generateConnectionCode } = require('../database/db');
 
 const router = express.Router();
 
@@ -74,7 +74,18 @@ function verifyPatientAccess(req, res, patientId) {
   return null;
 }
 
+function ensurePatientConnectionCode(patient) {
+  if (!patient) return '';
+  if (patient.connection_code && String(patient.connection_code).trim()) {
+    return String(patient.connection_code).trim().toUpperCase();
+  }
+  const code = patient.id === 1 ? 'MVX742' : generateConnectionCode();
+  db.prepare('UPDATE patients SET connection_code = ? WHERE id = ?').run(code, patient.id);
+  return code;
+}
+
 function getEnrichedPatientPayload(patient) {
+  const connectionCode = ensurePatientConnectionCode(patient);
   const emergencyContacts = db
     .prepare(
       `SELECT * FROM emergency_contacts
@@ -111,15 +122,51 @@ function getEnrichedPatientPayload(patient) {
   return {
     patient: {
       ...patient,
+      connection_code: connectionCode,
       followUpDate: latestPlan ? latestPlan.follow_up_date : null,
       doctorName: latestPlan ? latestPlan.doctor_name : null,
       hospitalName: latestPlan ? latestPlan.hospital_name : null,
     },
+    connection_code: connectionCode,
     emergency_contacts: emergencyContacts,
     caregivers,
     latest_plan: latestPlan || null,
   };
 }
+
+/**
+ * GET /api/patients/connection-code
+ * Retrieve the logged-in patient's 6-character Guardian connection code.
+ */
+router.get('/connection-code', authenticateToken, (req, res) => {
+  try {
+    const patientId = getOwnPatientId(req.user.id);
+    if (!patientId) return res.status(404).json({ error: 'Patient profile not found' });
+    const patient = db.prepare('SELECT * FROM patients WHERE id = ?').get(patientId);
+    const connection_code = ensurePatientConnectionCode(patient);
+    return res.json({ connection_code });
+  } catch (err) {
+    console.error('Get connection code error:', err);
+    return res.status(500).json({ error: 'Failed to load connection code' });
+  }
+});
+
+/**
+ * POST /api/patients/connection-code/regenerate
+ * Generate a fresh 6-character Guardian connection code for the patient.
+ */
+router.post('/connection-code/regenerate', authenticateToken, (req, res) => {
+  try {
+    const patientId = getOwnPatientId(req.user.id);
+    if (!patientId) return res.status(404).json({ error: 'Patient profile not found' });
+    const newCode = generateConnectionCode();
+    db.prepare('UPDATE patients SET connection_code = ? WHERE id = ?').run(newCode, patientId);
+    return res.json({ connection_code: newCode, message: 'Connection code updated' });
+  } catch (err) {
+    console.error('Regenerate connection code error:', err);
+    return res.status(500).json({ error: 'Failed to regenerate connection code' });
+  }
+});
 
 /**
  * GET /api/patients/profile

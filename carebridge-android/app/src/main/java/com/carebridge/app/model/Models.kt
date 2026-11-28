@@ -31,6 +31,7 @@ data class UserProfile(
     val preferredLanguage: AppLanguage = AppLanguage.EN,
     val bloodGroup: String = "O+",
     val allergies: String = "None",
+    val connectionCode: String = "",
     val accessToken: String = ""
 )
 
@@ -49,7 +50,21 @@ data class ExtractedMedication(
     val timing: String,
     val frequency: String,
     val durationDays: Int = 7,
-    val specialInstructions: String = ""
+    val specialInstructions: String = "",
+    val callLanguage: String = "en"
+)
+
+data class MedicationScheduleItem(
+    val id: Long = 0L,
+    val patientId: String,
+    val medicineName: String,
+    val dose: String,
+    val timing: String,
+    val frequency: String = "Daily",
+    val durationDays: Int = 7,
+    val specialInstructions: String = "",
+    val callLanguage: AppLanguage = AppLanguage.EN,
+    val isActive: Boolean = true
 )
 
 data class RecoveryPlan(
@@ -74,6 +89,7 @@ data class MedicationReminder(
     val medicineName: String,
     val dose: String,
     val specialInstructions: String = "",
+    val callLanguage: String = "en",
     val scheduledTimeMillis: Long,
     val windowEndMillis: Long,
     val status: String = "pending", // pending, calling, completed, missed, snoozed
@@ -139,7 +155,8 @@ data class CaregiverPatientLink(
     val caregiverEmail: String = "",
     val relationship: String = "Family Caregiver",
     val status: String = "pending", // pending, active, revoked
-    val consentGranted: Boolean = false
+    val consentGranted: Boolean = false,
+    val preferredLanguage: AppLanguage = AppLanguage.EN
 )
 
 data class AdherenceSummary(

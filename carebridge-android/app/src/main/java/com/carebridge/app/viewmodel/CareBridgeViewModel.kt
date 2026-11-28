@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.carebridge.app.data.CareBridgeRepository
+import com.carebridge.app.data.EmailConfirmationRequiredException
+import com.carebridge.app.data.OAUTH_REDIRECT_URI
 import com.carebridge.app.i18n.Strings
 import com.carebridge.app.model.*
 import com.carebridge.app.voice.VoiceAssistantManager
@@ -29,7 +31,10 @@ enum class MainTab { DASHBOARD, RECOVERY, EMERGENCY, CAREGIVER }
 
 data class ActiveCallUiState(
     val reminder: MedicationReminder,
+    val callLanguage: AppLanguage = AppLanguage.EN,
     val isAnswered: Boolean = false,
+    val isAiSpeaking: Boolean = false,
+    val isVoiceListening: Boolean = false,
     val elapsedSeconds: Int = 0,
     val scriptText: String = "",
     val voiceStatus: String = ""
@@ -41,6 +46,7 @@ data class CareBridgeUiState(
     val isCloudMode: Boolean = false,
     val isLoading: Boolean = false,
     val activeTab: MainTab = MainTab.DASHBOARD,
+    val medicationSchedule: List<MedicationScheduleItem> = emptyList(),
     val reminders: List<MedicationReminder> = emptyList(),
     val callLogs: List<MedicationCallLog> = emptyList(),
     val contacts: List<EmergencyContact> = emptyList(),
@@ -50,10 +56,15 @@ data class CareBridgeUiState(
     val linkedCaregivers: List<CaregiverPatientLink> = emptyList(),
     val caregiverPatients: List<CaregiverPatientLink> = emptyList(),
     val selectedCaregiverPatient: CaregiverPatientLink? = null,
+    val selectedPatientSchedule: List<MedicationScheduleItem> = emptyList(),
     val selectedPatientReminders: List<MedicationReminder> = emptyList(),
     val selectedPatientEmergencies: List<EmergencyEvent> = emptyList(),
+    val selectedPatientPlan: RecoveryPlan? = null,
     val activeCall: ActiveCallUiState? = null,
     val sosCountdown: Int? = null,
+    val otpPendingEmail: String? = null,
+    val pendingGoogleUser: UserProfile? = null,
+    val googleAuthUrlEvent: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -114,6 +125,14 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun clearOtpPrompt() {
+        _uiState.update { it.copy(otpPendingEmail = null) }
+    }
+
+    fun consumeGoogleAuthUrl() {
+        _uiState.update { it.copy(googleAuthUrlEvent = null) }
+    }
+
     fun register(email: String, password: String, name: String, phone: String, role: UserRole, lang: AppLanguage) {
         if (name.isBlank() || email.isBlank() || password.length < 6) {
             _uiState.update { it.copy(errorMessage = "Fill all fields (password min 6 chars)") }
@@ -129,6 +148,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                             user = user,
                             language = lang,
                             activeTab = defaultTab,
+                            otpPendingEmail = null,
                             isLoading = false,
                             statusMessage = "Account created for ${user.name}"
                         )
@@ -136,9 +156,155 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                     refreshAll()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Registration failed") }
+                    if (err is EmailConfirmationRequiredException) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                otpPendingEmail = err.email,
+                                statusMessage = err.message
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Registration failed") }
+                    }
                 }
         }
+    }
+
+    fun sendEmailOtp(email: String, role: UserRole) {
+        if (email.isBlank() || !email.contains("@")) {
+            _uiState.update { it.copy(errorMessage = "Enter a valid email address") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.sendEmailOtp(email, role, _uiState.value.language) }
+                .onSuccess { msg ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            otpPendingEmail = email.trim().lowercase(),
+                            statusMessage = msg
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Failed to send email code") }
+                }
+        }
+    }
+
+    fun verifyEmailOtp(email: String, code: String, role: UserRole) {
+        if (email.isBlank() || code.trim().length < 4) {
+            _uiState.update { it.copy(errorMessage = "Enter your email and verification code") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.verifyEmailOtp(email, code, role, _uiState.value.language) }
+                .onSuccess { user ->
+                    val defaultTab = if (user.role == UserRole.CAREGIVER) MainTab.CAREGIVER else MainTab.DASHBOARD
+                    _uiState.update {
+                        it.copy(
+                            user = user,
+                            language = user.preferredLanguage,
+                            activeTab = defaultTab,
+                            otpPendingEmail = null,
+                            isLoading = false,
+                            statusMessage = "Signed in via Email (${user.name})"
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Invalid verification code") }
+                }
+        }
+    }
+
+    fun startGoogleSignIn(role: UserRole) {
+        viewModelScope.launch {
+            if (repo.isCloudMode && !repo.isGoogleProviderEnabled()) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = Strings.forLang(it.language).googleProviderDisabledMsg
+                    )
+                }
+                return@launch
+            }
+            val url = repo.prepareGoogleSignInUrl(role, _uiState.value.language)
+            if (url != null) {
+                _uiState.update { it.copy(googleAuthUrlEvent = url, errorMessage = null) }
+            } else {
+                _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+                runCatching { repo.loginLocalGoogleDemo(role, _uiState.value.language) }
+                    .onSuccess { user ->
+                        _uiState.update {
+                            it.copy(
+                                pendingGoogleUser = user,
+                                language = user.preferredLanguage,
+                                isLoading = false
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Google sign-in failed") }
+                    }
+            }
+        }
+    }
+
+    fun handleOAuthCallback(callbackUri: String) {
+        if (!callbackUri.startsWith(OAUTH_REDIRECT_URI)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.completeOAuthCallback(callbackUri) }
+                .onSuccess { user ->
+                    _uiState.update {
+                        it.copy(
+                            pendingGoogleUser = user,
+                            language = user.preferredLanguage,
+                            otpPendingEmail = null,
+                            isLoading = false
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Google sign-in failed") }
+                }
+        }
+    }
+
+    fun confirmGoogleRole(selectedRole: UserRole) {
+        val pendingUser = _uiState.value.pendingGoogleUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.updateUserRole(pendingUser, selectedRole) }
+                .onSuccess { updatedUser ->
+                    val s = Strings.forLang(updatedUser.preferredLanguage)
+                    val roleLabel = if (updatedUser.role == UserRole.CAREGIVER) s.roleCaregiver else s.rolePatient
+                    val defaultTab = if (updatedUser.role == UserRole.CAREGIVER) MainTab.CAREGIVER else MainTab.DASHBOARD
+                    _uiState.update {
+                        it.copy(
+                            user = updatedUser,
+                            pendingGoogleUser = null,
+                            language = updatedUser.preferredLanguage,
+                            activeTab = defaultTab,
+                            isLoading = false,
+                            statusMessage = "Signed in as $roleLabel (${updatedUser.name})"
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Could not save account role") }
+                }
+        }
+    }
+
+    fun dismissPendingGoogleRole() {
+        _uiState.update { it.copy(pendingGoogleUser = null, isLoading = false) }
     }
 
     fun logout() {
@@ -150,6 +316,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
         val user = _uiState.value.user ?: return
         viewModelScope.launch {
             if (user.role == UserRole.PATIENT) {
+                val schedule = runCatching { repo.getMedicationSchedule(user) }.getOrDefault(emptyList())
                 val reminders = runCatching { repo.getReminders(user) }.getOrDefault(emptyList())
                 val calls = runCatching { repo.getCallLogs(user) }.getOrDefault(emptyList())
                 val contacts = runCatching { repo.getEmergencyContacts(user) }.getOrDefault(emptyList())
@@ -160,6 +327,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
 
                 _uiState.update {
                     it.copy(
+                        medicationSchedule = schedule,
                         reminders = reminders,
                         callLogs = calls,
                         contacts = contacts,
@@ -196,13 +364,51 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     private suspend fun loadCaregiverPatientDetail(link: CaregiverPatientLink) {
         val user = _uiState.value.user ?: return
         if (!link.consentGranted) {
-            _uiState.update { it.copy(selectedPatientReminders = emptyList(), selectedPatientEmergencies = emptyList()) }
+            _uiState.update {
+                it.copy(
+                    selectedPatientSchedule = emptyList(),
+                    selectedPatientReminders = emptyList(),
+                    selectedPatientEmergencies = emptyList(),
+                    selectedPatientPlan = null
+                )
+            }
             return
         }
+        val schedule = runCatching { repo.getMedicationSchedule(user, link.patientId) }.getOrDefault(emptyList())
         val meds = runCatching { repo.getReminders(user, link.patientId) }.getOrDefault(emptyList())
         val emergencies = runCatching { repo.getEmergencyEvents(user, link.patientId) }.getOrDefault(emptyList())
+        val plan = runCatching { repo.getLatestRecoveryPlan(user, link.patientId) }.getOrNull()
         _uiState.update {
-            it.copy(selectedPatientReminders = meds, selectedPatientEmergencies = emergencies)
+            it.copy(
+                selectedPatientSchedule = schedule,
+                selectedPatientReminders = meds,
+                selectedPatientEmergencies = emergencies,
+                selectedPatientPlan = plan
+            )
+        }
+    }
+
+    fun updateMedicineCallLanguage(medicationId: Long, callLang: AppLanguage) {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            runCatching { repo.updateMedicationCallLanguage(user, medicationId, callLang) }
+                .onSuccess {
+                    refreshAll()
+                    _uiState.update { it.copy(statusMessage = "AI call language set to ${callLang.nativeName}") }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun removeMedicineFromSchedule(medicationId: Long) {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            runCatching { repo.removeMedicationSchedule(user, medicationId) }
+                .onSuccess {
+                    refreshAll()
+                    _uiState.update { it.copy(statusMessage = "Medicine removed from schedule") }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
         }
     }
 
@@ -232,6 +438,15 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun uploadRecoveryDocument(uri: Uri?) {
         val user = _uiState.value.user ?: return
+        performUploadRecoveryDocument(uri, user.id, switchToRecoveryTab = true)
+    }
+
+    fun uploadRecoveryDocumentForPatient(uri: Uri?, patientId: String) {
+        performUploadRecoveryDocument(uri, patientId, switchToRecoveryTab = false)
+    }
+
+    private fun performUploadRecoveryDocument(uri: Uri?, patientId: String, switchToRecoveryTab: Boolean) {
+        val user = _uiState.value.user ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val ctx = getApplication<Application>()
@@ -247,13 +462,14 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
 
-            runCatching { repo.uploadAndExtractRecoveryPlan(user, fileName, bytes, mimeType) }
+            runCatching { repo.uploadAndExtractRecoveryPlan(user, fileName, bytes, mimeType, patientId) }
                 .onSuccess { plan ->
                     _uiState.update {
                         it.copy(
-                            latestPlan = plan,
+                            latestPlan = if (switchToRecoveryTab) plan else it.latestPlan,
+                            selectedPatientPlan = if (!switchToRecoveryTab) plan else it.selectedPatientPlan,
                             isLoading = false,
-                            activeTab = MainTab.RECOVERY,
+                            activeTab = if (switchToRecoveryTab) MainTab.RECOVERY else it.activeTab,
                             statusMessage = "Instructions extracted. Please review & verify."
                         )
                     }
@@ -310,12 +526,16 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                 medicineName = "Amoxicillin 500mg",
                 dose = "1 tablet",
                 specialInstructions = "Take after food",
+                callLanguage = _uiState.value.language.code,
                 scheduledTimeMillis = System.currentTimeMillis(),
                 windowEndMillis = System.currentTimeMillis() + 7200000L
             )
 
+        val effectiveLang = target.callLanguage.takeIf { it.isNotBlank() }?.let { AppLanguage.from(it) }
+            ?: _uiState.value.language
+
         val script = Strings.buildMedicationSpeechScript(
-            lang = _uiState.value.language,
+            lang = effectiveLang,
             patientName = user.name,
             medicineName = target.medicineName,
             dose = target.dose,
@@ -326,6 +546,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 activeCall = ActiveCallUiState(
                     reminder = target,
+                    callLanguage = effectiveLang,
                     isAnswered = false,
                     elapsedSeconds = 0,
                     scriptText = script
@@ -338,8 +559,21 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     fun answerInAppCall() {
         val call = _uiState.value.activeCall ?: return
         voiceManager.stopRingtone()
-        _uiState.update { it.copy(activeCall = call.copy(isAnswered = true)) }
-        voiceManager.speak(call.scriptText, _uiState.value.language)
+        _uiState.update {
+            it.copy(
+                activeCall = call.copy(
+                    isAnswered = true,
+                    isAiSpeaking = true,
+                    isVoiceListening = false,
+                    voiceStatus = "AI is speaking (${call.callLanguage.nativeName})..."
+                )
+            )
+        }
+        voiceManager.speak(call.scriptText, call.callLanguage) {
+            if (_uiState.value.activeCall != null) {
+                listenVoiceReply()
+            }
+        }
 
         if (!callTimerRunning) {
             callTimerRunning = true
@@ -356,16 +590,32 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun replayCallAudio() {
         val call = _uiState.value.activeCall ?: return
-        voiceManager.speak(call.scriptText, _uiState.value.language)
+        _uiState.update { s ->
+            s.activeCall?.let { ac ->
+                s.copy(activeCall = ac.copy(isAiSpeaking = true, isVoiceListening = false, voiceStatus = "AI is speaking (${ac.callLanguage.nativeName})..."))
+            } ?: s
+        }
+        voiceManager.speak(call.scriptText, call.callLanguage) {
+            if (_uiState.value.activeCall != null) {
+                listenVoiceReply()
+            }
+        }
     }
 
     fun listenVoiceReply() {
-        val lang = _uiState.value.language
+        val call = _uiState.value.activeCall ?: return
+        val lang = call.callLanguage
+        _uiState.update { s ->
+            s.activeCall?.let { ac -> s.copy(activeCall = ac.copy(isAiSpeaking = false, isVoiceListening = true, voiceStatus = "Listening (${lang.nativeName})...")) } ?: s
+        }
         voiceManager.startListening(
             language = lang,
             onStatus = { status ->
+                val stillListening = status.startsWith("Listening", ignoreCase = true)
                 _uiState.update { s ->
-                    s.activeCall?.let { ac -> s.copy(activeCall = ac.copy(voiceStatus = status)) } ?: s
+                    s.activeCall?.let { ac ->
+                        s.copy(activeCall = ac.copy(isAiSpeaking = false, isVoiceListening = stillListening, voiceStatus = status))
+                    } ?: s
                 }
             },
             onMappedResponse = { mapped ->
@@ -377,7 +627,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
     fun submitInAppCallResponse(response: String) {
         val user = _uiState.value.user ?: return
         val call = _uiState.value.activeCall ?: return
-        val lang = _uiState.value.language
+        val lang = call.callLanguage
         val duration = call.elapsedSeconds
         endCallCleanup()
 
@@ -532,6 +782,63 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.update { it.copy(statusMessage = "Link request sent. Waiting for patient consent.") }
                 }
                 .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun regenerateConnectionCode() {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            runCatching { repo.regenerateConnectionCode(user) }
+                .onSuccess { newCode ->
+                    _uiState.update {
+                        it.copy(
+                            user = it.user?.copy(connectionCode = newCode),
+                            statusMessage = "New connection code generated: $newCode"
+                        )
+                    }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun linkPatientByCode(code: String, relationship: String = "Family Guardian") {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.linkPatientByCode(user, code, relationship) }
+                .onSuccess { link ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            selectedCaregiverPatient = link,
+                            statusMessage = "Connected to ${link.patientName}!"
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = e.message ?: "Failed to connect") }
+                }
+        }
+    }
+
+    fun addMedicationForPatient(patientId: String, med: ExtractedMedication) {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.addMedicationForPatient(user, patientId, med) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            statusMessage = "Added ${med.medicineName} (${med.dose})!"
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = e.message ?: "Could not add tablet") }
+                }
         }
     }
 

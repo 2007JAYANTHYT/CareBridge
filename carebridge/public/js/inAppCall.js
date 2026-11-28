@@ -138,30 +138,18 @@ function openInAppMedicationCallUI(call) {
           <p id="inAppCallScript">${escapeHtml((call.script_data && call.script_data.script) || '')}</p>
         </div>
 
-        <div class="inapp-audio-tools">
-          <button type="button" class="btn btn-sm btn-outline" id="inAppReplayBtn">🔊 ${escapeHtml(t('replayAudio'))}</button>
-          <button type="button" class="btn btn-sm btn-primary" id="inAppSpeakReplyBtn">🎤 ${escapeHtml(t('speakReply'))}</button>
-        </div>
-        <p id="inAppVoiceStatus" class="inapp-voice-status hidden"></p>
+        <p id="inAppVoiceStatus" class="inapp-voice-status">${escapeHtml(t('listeningVoice') || 'Speaking question, then listening...')}</p>
 
-        <div class="inapp-keypad-grid">
-          <button type="button" class="btn btn-success inapp-dtmf-btn" data-response="taken">
-            <span class="dtmf-num">1</span>
-            <span>${escapeHtml(t('medicineTaken'))}</span>
+        <div class="inapp-audio-tools" style="justify-content:center; gap:12px; margin-top:14px;">
+          <button type="button" class="btn btn-lg btn-primary" id="inAppSpeakReplyBtn" style="min-width:190px; border-radius:999px;">
+            🎤 ${escapeHtml(t('speakReply'))}
           </button>
-          <button type="button" class="btn btn-warning inapp-dtmf-btn" data-response="not_taken">
-            <span class="dtmf-num">2</span>
-            <span>${escapeHtml(t('notTaken'))}</span>
-          </button>
-          <button type="button" class="btn btn-outline inapp-dtmf-btn" data-response="remind_later">
-            <span class="dtmf-num">3</span>
-            <span>${escapeHtml(t('remindLater'))}</span>
-          </button>
-          <button type="button" class="btn btn-danger inapp-dtmf-btn" data-response="problem">
-            <span class="dtmf-num">4</span>
-            <span>${escapeHtml(t('problem'))}</span>
-          </button>
+          <button type="button" class="btn btn-sm btn-outline" id="inAppReplayBtn">🔊 ${escapeHtml(t('replayAudio'))}</button>
         </div>
+
+        <p style="font-size:0.82rem; color:var(--text-light); margin-top:10px;">
+          Speak naturally: “Yes, I took it”, “Not yet”, “Remind in 10 minutes”, or “I have a problem”.
+        </p>
 
         <button type="button" class="btn btn-ghost btn-sm mt-2" id="inAppHangupBtn">
           📵 ${escapeHtml(t('endCallNoReply'))}
@@ -175,13 +163,11 @@ function openInAppMedicationCallUI(call) {
 
   document.getElementById('inAppAnswerBtn').addEventListener('click', () => answerInAppMedicationCall());
   document.getElementById('inAppDeclineBtn').addEventListener('click', () => finishInAppAsUnanswered());
-  document.getElementById('inAppReplayBtn').addEventListener('click', () => speakCallPrompt(call));
+  document.getElementById('inAppReplayBtn').addEventListener('click', () => {
+    speakCallPrompt(call, () => listenForVoiceReply(call));
+  });
   document.getElementById('inAppSpeakReplyBtn').addEventListener('click', () => listenForVoiceReply(call));
   document.getElementById('inAppHangupBtn').addEventListener('click', () => finishInAppAsUnanswered());
-
-  overlay.querySelectorAll('.inapp-dtmf-btn').forEach((btn) => {
-    btn.addEventListener('click', () => submitInAppCallResponse(btn.dataset.response));
-  });
 }
 
 async function answerInAppMedicationCall() {
@@ -224,7 +210,11 @@ async function answerInAppMedicationCall() {
     // Continue interaction smoothly
   }
 
-  speakCallPrompt(activeInAppCall);
+  speakCallPrompt(activeInAppCall, () => {
+    if (activeInAppCall) {
+      listenForVoiceReply(activeInAppCall);
+    }
+  });
 }
 
 async function submitInAppCallResponse(response) {
@@ -365,42 +355,136 @@ function stopRingtone() {
 
 // ── Web Speech Synthesis & Recognition ────────────────────────────────
 
-function speakCallPrompt(call) {
-  if (!call || !call.script_data) return;
-  speakText(call.script_data.script, call.script_data.bcp47 || 'en-IN');
+let cachedSpeechVoices = [];
+
+function preloadSpeechVoices() {
+  if (!('speechSynthesis' in window)) return;
+  try {
+    cachedSpeechVoices = window.speechSynthesis.getVoices() || [];
+    if ('onvoiceschanged' in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        cachedSpeechVoices = window.speechSynthesis.getVoices() || [];
+      };
+    }
+  } catch (_) {}
 }
 
-function speakText(text, bcp47 = 'en-IN') {
-  if (!text || !('speechSynthesis' in window)) return;
+preloadSpeechVoices();
+
+function cleanSpeechText(rawText, bcp47 = 'en-IN') {
+  let cleaned = String(rawText || '')
+    .replace(/[*_`#~|]+/g, ' ')
+    .replace(/[\uD83C-\uDBFF\uDC00-\uDFFF]+/g, ' ')
+    .replace(/[•✓✗📞💊🩺🆘🚨📍]+/g, ', ')
+    .replace(/\s*[–—]+\s*/g, ', ')
+    .replace(/\s+-\s+/g, ', ')
+    .replace(/\s*\/\s*/g, ', ');
+
+  const langPrefix = String(bcp47).split('-')[0].toLowerCase();
+  if (langPrefix === 'en') {
+    cleaned = cleaned
+      .replace(/(\d+)\s*mg\b/gi, '$1 milligrams')
+      .replace(/(\d+)\s*mcg\b/gi, '$1 micrograms')
+      .replace(/(\d+)\s*ml\b/gi, '$1 milliliters')
+      .replace(/\b1\s*tabs?\b/gi, '1 tablet')
+      .replace(/(\d+)\s*tabs\b/gi, '$1 tablets');
+  } else {
+    cleaned = cleaned.replace(/(\d+)\s*(mg|mcg|ml)\b/gi, '$1 $2');
+  }
+
+  return cleaned
+    .replace(/,\s*,+/g, ',')
+    .replace(/\s+([.,!?;:])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function selectCleanSpeechVoice(bcp47 = 'en-IN') {
+  const voices = cachedSpeechVoices.length
+    ? cachedSpeechVoices
+    : (window.speechSynthesis.getVoices() || []);
+  if (!voices.length) return null;
+
+  const targetLower = String(bcp47).toLowerCase();
+  const langPrefix = targetLower.split('-')[0];
+  const candidates = voices.filter((v) => (v.lang || '').toLowerCase().startsWith(langPrefix));
+  if (!candidates.length) return null;
+
+  const scoreVoice = (v) => {
+    let score = 0;
+    const lang = (v.lang || '').toLowerCase();
+    const name = (v.name || '').toLowerCase();
+    if (lang === targetLower) score += 35;
+    else if (lang.endsWith('-in') || lang.endsWith('-us') || lang.endsWith('-gb')) score += 15;
+    if (name.includes('natural') || name.includes('neural') || name.includes('online')) score += 30;
+    if (name.includes('google')) score += 25;
+    if (name.includes('microsoft') || name.includes('aria') || name.includes('neerja')) score += 20;
+    if (v.localService) score += 8;
+    if (name.includes('espeak')) score -= 40;
+    return score;
+  };
+
+  return candidates.sort((a, b) => scoreVoice(b) - scoreVoice(a))[0];
+}
+
+function speakCallPrompt(call, onEnded = null) {
+  if (!call || !call.script_data) {
+    if (typeof onEnded === 'function') onEnded();
+    return;
+  }
+  speakText(call.script_data.script, call.script_data.bcp47 || 'en-IN', onEnded);
+}
+
+function speakText(text, bcp47 = 'en-IN', onEnded = null) {
+  if (!text || !('speechSynthesis' in window)) {
+    if (typeof onEnded === 'function') onEnded();
+    return;
+  }
   try {
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = bcp47;
-    utterance.rate = 0.95;
-
-    const voices = window.speechSynthesis.getVoices();
-    if (voices && voices.length) {
-      const langPrefix = bcp47.split('-')[0].toLowerCase();
-      const exactMatch = voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase());
-      const prefixMatch = voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
-      if (exactMatch || prefixMatch) {
-        utterance.voice = exactMatch || prefixMatch;
-      }
+    const spoken = cleanSpeechText(text, bcp47);
+    if (!spoken) {
+      if (typeof onEnded === 'function') onEnded();
+      return;
     }
+
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    utterance.lang = bcp47;
+    utterance.rate = 0.93;
+    utterance.pitch = 1.02;
+
+    const bestVoice = selectCleanSpeechVoice(bcp47);
+    if (bestVoice) {
+      utterance.voice = bestVoice;
+    }
+
+    let fired = false;
+    const finish = () => {
+      if (fired) return;
+      fired = true;
+      if (typeof onEnded === 'function') onEnded();
+    };
+    utterance.onend = finish;
+    utterance.onerror = finish;
 
     window.speechSynthesis.speak(utterance);
   } catch (_) {
-    // Graceful fallback to on-screen transcript
+    if (typeof onEnded === 'function') onEnded();
   }
 }
 
 function listenForVoiceReply(call) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const statusEl = document.getElementById('inAppVoiceStatus');
+  const speakBtn = document.getElementById('inAppSpeakReplyBtn');
+  // Stop TTS immediately so the microphone never picks up the AI voice
+  try {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch (_) {}
 
   if (!SpeechRec) {
     if (statusEl) {
-      statusEl.textContent = 'Voice input unavailable in this browser. Please tap options 1–4 below.';
+      statusEl.textContent = 'Voice input unavailable in this browser. Please allow microphone access in Chrome.';
       statusEl.classList.remove('hidden');
     }
     return;
@@ -417,8 +501,11 @@ function listenForVoiceReply(call) {
     recognition.maxAlternatives = 3;
 
     if (statusEl) {
-      statusEl.textContent = t('listeningVoice');
+      statusEl.textContent = t('listeningVoice') || 'Listening to your voice...';
       statusEl.classList.remove('hidden');
+    }
+    if (speakBtn) {
+      speakBtn.textContent = '🎤 Listening... Speak Now';
     }
 
     recognition.onresult = (event) => {
@@ -434,20 +521,26 @@ function listenForVoiceReply(call) {
       if (mapped) {
         submitInAppCallResponse(mapped);
       } else if (statusEl) {
-        statusEl.textContent = `Heard "${transcript}" — please tap 1, 2, 3, or 4.`;
+        statusEl.textContent = `Heard "${transcript}" — tap Speak and say "Yes I took it", "Not yet", "Remind later", or "Problem".`;
       }
+      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
     };
 
-    recognition.onerror = (evt) => {
+    recognition.onerror = () => {
       if (statusEl) {
-        statusEl.textContent = `Mic error (${evt.error}). Please tap 1–4 below.`;
+        statusEl.textContent = 'Could not hear clearly. Tap Speak and reply naturally.';
       }
+      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
+    };
+
+    recognition.onend = () => {
+      if (speakBtn) speakBtn.textContent = `🎤 ${t('speakReply')}`;
     };
 
     recognition.start();
   } catch (err) {
     if (statusEl) {
-      statusEl.textContent = 'Voice input could not start. Please tap 1–4 below.';
+      statusEl.textContent = 'Could not start microphone. Check browser mic permissions and tap Speak.';
       statusEl.classList.remove('hidden');
     }
   }
@@ -455,10 +548,10 @@ function listenForVoiceReply(call) {
 
 function mapVoiceTranscriptToResponse(text) {
   const s = String(text || '').toLowerCase();
-  if (/(\b4\b|problem|pain|issue|sick|trouble|help|సమస్య|समस्या|ಸಮಸ್ಯೆ)/.test(s)) return 'problem';
-  if (/(\b3\b|remind|later|ten|10|snooze|తర్వాత|बाद|ನಂತರ)/.test(s)) return 'remind_later';
-  if (/(\b2\b|not taken|no|did not|didn't|missed|లేదు|नहीं|ಇಲ್ಲ)/.test(s)) return 'not_taken';
-  if (/(\b1\b|taken|yes|took|done|confirm|తీసుకున్నాను|ली|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ)/.test(s)) return 'taken';
+  if (/(\b4\b|problem|pain|issue|sick|nausea|dizzy|stomach|trouble|help|సమస్య|समस्या|ಸಮಸ್ಯೆ)/.test(s)) return 'problem';
+  if (/(\b3\b|remind|later|ten|10|snooze|after some|in a bit|తర్వాత|बाद|ನಂತರ)/.test(s)) return 'remind_later';
+  if (/(\b2\b|not taken|not yet|haven't|have not|\bno\b|nope|did not|didn't|missed|లేదు|नहीं|ಇಲ್ಲ)/.test(s)) return 'not_taken';
+  if (/(\b1\b|taken|yes|yeah|yup|took|had it|done|finished|already|confirm|అవును|తీసుకున్నాను|हाँ|ले ली|ली|ಹೌದು|ತೆಗೆದುಕೊಂಡಿದ್ದೇನೆ)/.test(s)) return 'taken';
   return null;
 }
 

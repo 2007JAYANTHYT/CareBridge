@@ -6,29 +6,29 @@
    1. CSS CUSTOM PROPERTIES
    -------------------------------------------------------------------------- */
 :root {
-  --primary: #2563eb;
-  --primary-dark: #1d4ed8;
-  --primary-light: #dbeafe;
-  --secondary: #059669;
+  --primary: #0f766e;
+  --primary-dark: #115e59;
+  --primary-light: #ccfbf1;
+  --secondary: #047857;
   --secondary-light: #d1fae5;
   --danger: #dc2626;
   --danger-light: #fee2e2;
-  --warning: #f59e0b;
+  --warning: #d97706;
   --warning-light: #fef3c7;
-  --info: #3b82f6;
-  --text: #1f2937;
-  --text-light: #6b7280;
-  --text-muted: #9ca3af;
-  --bg: #f8fafc;
+  --info: #0284c7;
+  --text: #0f172a;
+  --text-light: #475569;
+  --text-muted: #64748b;
+  --bg: #f3f8f7;
   --bg-card: #ffffff;
-  --border: #e5e7eb;
-  --border-light: #f3f4f6;
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
-  --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
-  --radius: 12px;
-  --radius-sm: 8px;
-  --radius-xs: 4px;
+  --border: #d5e3e0;
+  --border-light: #e6f2ef;
+  --shadow: 0 2px 6px rgba(15, 118, 110, 0.06);
+  --shadow-md: 0 6px 16px rgba(15, 118, 110, 0.08);
+  --shadow-lg: 0 14px 28px rgba(15, 118, 110, 0.12);
+  --radius: 14px;
+  --radius-sm: 10px;
+  --radius-xs: 6px;
   --transition: all 0.3s ease;
   --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
 }
@@ -3055,4 +3055,150 @@ table.table {
   .dashboard-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Post-Google Login Animated Role Selection Pop-Up */
+@keyframes mvBackdropFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mvRolePopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.86);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mvPulseHalo {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0.30);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 14px rgba(15, 118, 110, 0);
+  }
+}
+
+.role-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  z-index: 9999;
+  animation: mvBackdropFade 0.24s ease forwards;
+}
+
+.role-popup-backdrop.hidden {
+  display: none;
+}
+
+.role-popup-dialog {
+  background: #ffffff;
+  border-radius: 24px;
+  max-width: 480px;
+  width: 100%;
+  padding: 1.75rem 1.5rem;
+  box-shadow: 0 25px 60px rgba(15, 23, 42, 0.28);
+  text-align: center;
+  animation: mvRolePopIn 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.role-popup-badge {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  margin: 0 auto 1rem;
+  background: linear-gradient(135deg, #115e59, #0f766e);
+  color: #ffffff;
+  font-size: 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: mvPulseHalo 2.1s infinite ease-in-out;
+}
+
+.role-popup-user-pill {
+  display: inline-block;
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary-dark);
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 0.65rem;
+}
+
+.role-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+  margin-top: 1.25rem;
+}
+
+@media (max-width: 520px) {
+  .role-choice-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.role-choice-card {
+  border: 2px solid var(--border);
+  border-radius: 18px;
+  background: var(--bg);
+  padding: 1.1rem 0.9rem;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.role-choice-card:hover:not(:disabled) {
+  transform: translateY(-4px) scale(1.02);
+  border-color: var(--primary);
+  background: var(--primary-light);
+  box-shadow: 0 12px 24px rgba(15, 118, 110, 0.16);
+}
+
+.role-choice-card.guardian:hover:not(:disabled) {
+  border-color: #0d9488;
+  background: #f0fdfa;
+  box-shadow: 0 12px 24px rgba(13, 148, 136, 0.14);
+}
+
+.role-choice-card:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.role-choice-icon {
+  font-size: 2rem;
+  display: block;
+  margin-bottom: 0.45rem;
+}
+
+.role-choice-title {
+  display: block;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 0.3rem;
+}
+
+.role-choice-desc {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: #475569;
 }
