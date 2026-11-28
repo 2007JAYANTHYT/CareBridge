@@ -1,4 +1,4 @@
-const CACHE_NAME = 'medivox-v1';
+const CACHE_NAME = 'medivox-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -6,9 +6,11 @@ const SHELL_ASSETS = [
   '/css/style.css',
   '/manifest.json',
   '/icon.svg',
+  '/assets/medivox-caller-tune.wav',
   '/js/translations.js',
   '/js/app.js',
-  '/js/auth.js'
+  '/js/auth.js',
+  '/js/inAppCall.js'
 ];
 
 self.addEventListener('install', (event) => {

@@ -2,18 +2,21 @@ package com.carebridge.app.voice
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.carebridge.app.CareBridgeApp
 import com.carebridge.app.MainActivity
+import com.carebridge.app.R
 import com.carebridge.app.model.MedicationReminder
 
 object ReminderAlarmScheduler {
@@ -80,7 +83,8 @@ object ReminderAlarmScheduler {
         reminderId: Long,
         medicineName: String,
         dose: String,
-        silent: Boolean = false
+        silent: Boolean = false,
+        insistent: Boolean = true
     ) {
         val hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -112,15 +116,19 @@ object ReminderAlarmScheduler {
         if (silent) {
             builder.setSilent(true)
         } else {
-            val ringSound = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }
-                .getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringSound = Uri.parse("android.resource://${context.packageName}/${R.raw.medivox_caller_tune}")
             builder
                 .setSound(ringSound)
                 .setVibrate(VoiceAssistantManager.CALL_VIBRATION_TIMINGS)
         }
 
+        val notif = builder.build()
+        if (!silent && insistent) {
+            notif.flags = notif.flags or Notification.FLAG_INSISTENT
+        }
+
         runCatching {
-            NotificationManagerCompat.from(context).notify(reqCode, builder.build())
+            NotificationManagerCompat.from(context).notify(reqCode, notif)
         }
     }
 
@@ -129,6 +137,7 @@ object ReminderAlarmScheduler {
         runCatching {
             NotificationManagerCompat.from(context).cancel(reqCode)
         }
+        VoiceAssistantManager.stopCallVibration(context)
     }
 
     fun showAlertNotification(
@@ -181,13 +190,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val reminderId = intent.getLongExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, -1L)
         val medName = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_MEDICINE_NAME) ?: "Medication"
         val dose = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_DOSE) ?: ""
-        VoiceAssistantManager.startCallVibration(context, repeat = false)
+        VoiceAssistantManager.startCallVibration(context, repeat = true)
         ReminderAlarmScheduler.showIncomingCallNotification(
             context = context,
             reminderId = reminderId,
             medicineName = medName,
             dose = dose,
-            silent = false
+            silent = false,
+            insistent = true
         )
     }
 }

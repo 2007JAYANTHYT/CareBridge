@@ -9,6 +9,8 @@ let activeInAppCall = null;
 let callDurationTimer = null;
 let callElapsedSeconds = 0;
 let ringtoneInterval = null;
+let vibrationInterval = null;
+let callerTuneAudio = null;
 let audioCtx = null;
 let activeRecognition = null;
 let ringtoneMuted = false;
@@ -358,12 +360,16 @@ function closeInAppCallOverlay(call) {
 function triggerCallVibration() {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
-      navigator.vibrate([1000, 200, 1000, 200, 1000, 300]);
+      navigator.vibrate([950, 120, 950, 120]);
     } catch (_) {}
   }
 }
 
 function stopCallVibration() {
+  if (vibrationInterval) {
+    clearInterval(vibrationInterval);
+    vibrationInterval = null;
+  }
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
       navigator.vibrate(0);
@@ -373,14 +379,13 @@ function stopCallVibration() {
 
 function startRingtone() {
   stopRingtone();
-  triggerCallVibration();
-  if (ringtoneMuted) {
-    ringtoneInterval = setInterval(triggerCallVibration, 3600);
-    return;
-  }
 
-  const playChime = () => {
-    triggerCallVibration();
+  // Continuous vibration loop that runs independently until the call is lifted or closed
+  triggerCallVibration();
+  vibrationInterval = setInterval(triggerCallVibration, 2200);
+  if (ringtoneMuted) return;
+
+  const playMelodyChime = () => {
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) return;
@@ -390,30 +395,65 @@ function startRingtone() {
       }
 
       const now = audioCtx.currentTime;
-      // Loud default melodic dual-tone phone ringtone
-      [0, 0.42].forEach((offset) => {
-        [440, 480].forEach((freq) => {
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, now + offset);
-          gain.gain.setValueAtTime(0.001, now + offset);
-          gain.gain.exponentialRampToValueAtTime(0.45, now + offset + 0.03);
-          gain.gain.setValueAtTime(0.45, now + offset + 0.30);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.36);
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start(now + offset);
-          osc.stop(now + offset + 0.37);
-        });
+      // MediVox Horizon Chime: uplifting C-major 9th arpeggio + warm resolve
+      const sequence = [
+        [0.00, 0.42, 659.25, 0.44],
+        [0.18, 0.42, 783.99, 0.44],
+        [0.36, 0.44, 987.77, 0.46],
+        [0.54, 0.65, 1318.51, 0.48],
+        [1.05, 0.42, 1174.66, 0.44],
+        [1.23, 0.42, 987.77, 0.44],
+        [1.41, 0.44, 783.99, 0.46],
+        [1.59, 0.85, 1046.50, 0.48],
+      ];
+      sequence.forEach(([offset, dur, freq, peak]) => {
+        const osc = audioCtx.createOscillator();
+        const harmonic = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        harmonic.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + offset);
+        harmonic.frequency.setValueAtTime(freq * 2, now + offset);
+
+        gain.gain.setValueAtTime(0.001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(peak, now + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+
+        const hGain = audioCtx.createGain();
+        hGain.gain.setValueAtTime(0.22, now + offset);
+
+        osc.connect(gain);
+        harmonic.connect(hGain);
+        hGain.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now + offset);
+        harmonic.start(now + offset);
+        osc.stop(now + offset + dur + 0.02);
+        harmonic.stop(now + offset + dur + 0.02);
       });
     } catch (_) {
-      // Autoplay policy may block before user gesture; UI stays active
+      // Autoplay policy may block before user gesture; UI and vibration stay active
     }
   };
 
-  playChime();
-  ringtoneInterval = setInterval(playChime, 3400);
+  try {
+    callerTuneAudio = new Audio('/assets/medivox-caller-tune.wav');
+    callerTuneAudio.loop = true;
+    callerTuneAudio.volume = 1.0;
+    const playPromise = callerTuneAudio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        callerTuneAudio = null;
+        playMelodyChime();
+        ringtoneInterval = setInterval(playMelodyChime, 3000);
+      });
+    }
+  } catch (_) {
+    callerTuneAudio = null;
+    playMelodyChime();
+    ringtoneInterval = setInterval(playMelodyChime, 3000);
+  }
 }
 
 function stopRingtone() {
@@ -421,6 +461,13 @@ function stopRingtone() {
   if (ringtoneInterval) {
     clearInterval(ringtoneInterval);
     ringtoneInterval = null;
+  }
+  if (callerTuneAudio) {
+    try {
+      callerTuneAudio.pause();
+      callerTuneAudio.currentTime = 0;
+    } catch (_) {}
+    callerTuneAudio = null;
   }
 }
 

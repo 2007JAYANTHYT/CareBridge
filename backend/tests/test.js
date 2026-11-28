@@ -95,7 +95,7 @@ async function testStaticAssetsAndHealth() {
     fail('GET /api/health', err.message);
   }
 
-  for (const page of ['/', '/login.html', '/patient.html', '/caregiver.html', '/recovery.html', '/emergency.html', '/js/inAppCall.js', '/css/style.css']) {
+  for (const page of ['/', '/login.html', '/patient.html', '/caregiver.html', '/recovery.html', '/emergency.html', '/js/inAppCall.js', '/css/style.css', '/assets/medivox-caller-tune.wav']) {
     try {
       const res = await request('GET', page);
       assert.strictEqual(res.status, 200);

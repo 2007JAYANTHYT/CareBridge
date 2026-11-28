@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -24,9 +25,8 @@ class CareBridgeApp : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = getSystemService(NotificationManager::class.java) ?: return
             runCatching { mgr.deleteNotificationChannel("carebridge_medications") }
-            val ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            runCatching { mgr.deleteNotificationChannel("carebridge_medications_v2") }
+            val ringUri = Uri.parse("android.resource://$packageName/${R.raw.medivox_caller_tune}")
             val alarmAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -36,9 +36,9 @@ class CareBridgeApp : Application() {
                 "Medication Voice Calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Loud ringing and vibrating MediVox medication call alerts"
+                description = "Loud ringing and continuous vibrating MediVox medication call alerts"
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 1000L, 200L, 1000L, 200L, 1000L, 300L)
+                vibrationPattern = longArrayOf(0L, 1000L, 120L, 1000L, 120L, 1000L, 150L)
                 setSound(ringUri, alarmAttrs)
                 setBypassDnd(true)
             }
@@ -49,7 +49,7 @@ class CareBridgeApp : Application() {
             ).apply {
                 description = "Urgent emergency SOS & unanswered call alerts"
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 1000L, 200L, 1000L, 200L, 1000L, 300L)
+                vibrationPattern = longArrayOf(0L, 1000L, 120L, 1000L, 120L, 1000L, 150L)
                 setBypassDnd(true)
             }
             mgr.createNotificationChannel(medChannel)
@@ -67,7 +67,7 @@ class CareBridgeApp : Application() {
     }
 
     companion object {
-        const val CHANNEL_MEDICATION = "carebridge_medications_v2"
+        const val CHANNEL_MEDICATION = "carebridge_medications_v3"
         const val CHANNEL_EMERGENCY = "carebridge_emergency"
     }
 }

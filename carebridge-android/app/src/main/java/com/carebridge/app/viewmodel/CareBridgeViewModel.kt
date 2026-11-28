@@ -806,7 +806,6 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
         }
-        voiceManager.startRingtone()
         ReminderAlarmScheduler.showIncomingCallNotification(
             context = getApplication(),
             reminderId = target.id,
@@ -814,6 +813,7 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
             dose = target.dose,
             silent = true
         )
+        voiceManager.startRingtone()
         viewModelScope.launch {
             runCatching { repo.recordIncomingCallNotification(user, target) }
         }
