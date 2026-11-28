@@ -5,11 +5,17 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -36,6 +42,7 @@ class VoiceAssistantManager(context: Context) {
     private var onSpeechComplete: (() -> Unit)? = null
     private var focusRequest: AudioFocusRequest? = null
 
+    private var ringtonePlayer: MediaPlayer? = null
     private var toneGenerator: ToneGenerator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ringingRunnable: Runnable? = null
@@ -86,24 +93,63 @@ class VoiceAssistantManager(context: Context) {
 
     fun startRingtone() {
         stopRingtone()
-        runCatching {
-            toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 45)
-        }
-        val runnable = object : Runnable {
-            override fun run() {
-                runCatching {
-                    toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 750)
+        startCallVibration(appContext, repeat = true)
+
+        val ringUri = runCatching {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }.getOrNull()
+
+        val startedMedia = if (ringUri != null) {
+            runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(appContext, ringUri)
+                    isLooping = true
+                    prepare()
+                    start()
                 }
-                mainHandler.postDelayed(this, 2400L)
-            }
+                ringtonePlayer = mp
+                true
+            }.getOrDefault(false)
+        } else {
+            false
         }
-        ringingRunnable = runnable
-        mainHandler.post(runnable)
+
+        if (!startedMedia) {
+            runCatching {
+                toneGenerator = ToneGenerator(AudioManager.STREAM_RING, 85)
+            }
+            val runnable = object : Runnable {
+                override fun run() {
+                    runCatching {
+                        toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 900)
+                    }
+                    mainHandler.postDelayed(this, 2400L)
+                }
+            }
+            ringingRunnable = runnable
+            mainHandler.post(runnable)
+        }
     }
 
     fun stopRingtone() {
+        stopCallVibration(appContext)
         ringingRunnable?.let { mainHandler.removeCallbacks(it) }
         ringingRunnable = null
+        runCatching {
+            ringtonePlayer?.stop()
+        }
+        runCatching {
+            ringtonePlayer?.release()
+        }
+        ringtonePlayer = null
         runCatching {
             toneGenerator?.stopTone()
             toneGenerator?.release()
@@ -284,6 +330,54 @@ class VoiceAssistantManager(context: Context) {
     }
 
     companion object {
+        val CALL_VIBRATION_TIMINGS = longArrayOf(0L, 900L, 250L, 900L, 250L, 900L, 450L)
+        private val CALL_VIBRATION_AMPLITUDES = intArrayOf(0, 255, 0, 255, 0, 255, 0)
+
+        private fun resolveVibrator(context: Context): Vibrator? {
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+            }.getOrNull()
+        }
+
+        fun startCallVibration(context: Context, repeat: Boolean = true) {
+            runCatching {
+                val vibrator = resolveVibrator(context.applicationContext) ?: return
+                if (!vibrator.hasVibrator()) return
+                val repeatIdx = if (repeat) 0 else -1
+                val effect = if (vibrator.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(CALL_VIBRATION_TIMINGS, CALL_VIBRATION_AMPLITUDES, repeatIdx)
+                } else {
+                    VibrationEffect.createWaveform(CALL_VIBRATION_TIMINGS, repeatIdx)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_RINGTONE)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val audioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(effect, audioAttrs)
+                }
+            }
+        }
+
+        fun stopCallVibration(context: Context) {
+            runCatching {
+                resolveVibrator(context.applicationContext)?.cancel()
+            }
+        }
+
         fun cleanTextForSpeech(rawText: String, language: AppLanguage): String {
             var cleaned = rawText
                 // Remove markdown & emojis/symbols that TTS might spell or stumble over

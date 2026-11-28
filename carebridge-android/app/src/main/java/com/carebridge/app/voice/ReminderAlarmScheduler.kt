@@ -114,7 +114,9 @@ object ReminderAlarmScheduler {
         } else {
             val ringSound = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }
                 .getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            builder.setSound(ringSound)
+            builder
+                .setSound(ringSound)
+                .setVibrate(VoiceAssistantManager.CALL_VIBRATION_TIMINGS)
         }
 
         runCatching {
@@ -135,6 +137,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val reminderId = intent.getLongExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, -1L)
         val medName = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_MEDICINE_NAME) ?: "Medication"
         val dose = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_DOSE) ?: ""
+        VoiceAssistantManager.startCallVibration(context, repeat = false)
         ReminderAlarmScheduler.showIncomingCallNotification(
             context = context,
             reminderId = reminderId,

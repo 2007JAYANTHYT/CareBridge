@@ -43,6 +43,15 @@ data class ActiveCallUiState(
     val voiceStatus: String = ""
 )
 
+data class CaregiverPatientDetail(
+    val link: CaregiverPatientLink,
+    val schedule: List<MedicationScheduleItem> = emptyList(),
+    val reminders: List<MedicationReminder> = emptyList(),
+    val callLogs: List<MedicationCallLog> = emptyList(),
+    val emergencies: List<EmergencyEvent> = emptyList(),
+    val plan: RecoveryPlan? = null
+)
+
 data class CareBridgeUiState(
     val user: UserProfile? = null,
     val language: AppLanguage = AppLanguage.EN,
@@ -58,6 +67,7 @@ data class CareBridgeUiState(
     val notifications: List<AppNotification> = emptyList(),
     val linkedCaregivers: List<CaregiverPatientLink> = emptyList(),
     val caregiverPatients: List<CaregiverPatientLink> = emptyList(),
+    val caregiverPatientDetails: Map<String, CaregiverPatientDetail> = emptyMap(),
     val selectedCaregiverPatient: CaregiverPatientLink? = null,
     val selectedPatientSchedule: List<MedicationScheduleItem> = emptyList(),
     val selectedPatientReminders: List<MedicationReminder> = emptyList(),
@@ -482,58 +492,84 @@ class CareBridgeViewModel(application: Application) : AndroidViewModel(applicati
                         patients.firstOrNull { it.patientId == prev.patientId }
                     } ?: patients.firstOrNull()
 
+                    val detailsById = patients.map { link ->
+                        link.patientId to async { fetchCaregiverPatientDetail(user, link) }
+                    }.associate { (id, def) -> id to def.await() }
+
+                    val selDetail = currentSel?.let { detailsById[it.patientId] }
+
                     _uiState.update {
                         it.copy(
                             caregiverPatients = patients,
+                            caregiverPatientDetails = detailsById,
                             selectedCaregiverPatient = currentSel,
+                            selectedPatientSchedule = selDetail?.schedule ?: emptyList(),
+                            selectedPatientReminders = selDetail?.reminders ?: emptyList(),
+                            selectedPatientCallLogs = selDetail?.callLogs ?: emptyList(),
+                            selectedPatientEmergencies = selDetail?.emergencies ?: emptyList(),
+                            selectedPatientPlan = selDetail?.plan,
                             notifications = notifications
                         )
                     }
-                    currentSel?.let { loadCaregiverPatientDetail(it) }
                 }
             }
         }
     }
 
     fun selectCaregiverPatient(link: CaregiverPatientLink) {
-        _uiState.update { it.copy(selectedCaregiverPatient = link) }
+        val cached = _uiState.value.caregiverPatientDetails[link.patientId]
+        _uiState.update {
+            it.copy(
+                selectedCaregiverPatient = link,
+                selectedPatientSchedule = cached?.schedule ?: emptyList(),
+                selectedPatientReminders = cached?.reminders ?: emptyList(),
+                selectedPatientCallLogs = cached?.callLogs ?: emptyList(),
+                selectedPatientEmergencies = cached?.emergencies ?: emptyList(),
+                selectedPatientPlan = cached?.plan
+            )
+        }
         viewModelScope.launch { loadCaregiverPatientDetail(link) }
     }
 
-    private suspend fun loadCaregiverPatientDetail(link: CaregiverPatientLink) {
-        val user = _uiState.value.user ?: return
+    private suspend fun fetchCaregiverPatientDetail(
+        user: UserProfile,
+        link: CaregiverPatientLink
+    ): CaregiverPatientDetail {
         if (!link.consentGranted) {
-            _uiState.update {
-                it.copy(
-                    selectedPatientSchedule = emptyList(),
-                    selectedPatientReminders = emptyList(),
-                    selectedPatientCallLogs = emptyList(),
-                    selectedPatientEmergencies = emptyList(),
-                    selectedPatientPlan = null
-                )
-            }
-            return
+            return CaregiverPatientDetail(link = link)
         }
-        coroutineScope {
+        return coroutineScope {
             val scheduleDef = async { runCatching { repo.getMedicationSchedule(user, link.patientId) }.getOrDefault(emptyList()) }
             val medsDef = async { runCatching { repo.getReminders(user, link.patientId) }.getOrDefault(emptyList()) }
             val callLogsDef = async { runCatching { repo.getCallLogs(user, link.patientId) }.getOrDefault(emptyList()) }
             val emergenciesDef = async { runCatching { repo.getEmergencyEvents(user, link.patientId) }.getOrDefault(emptyList()) }
             val planDef = async { runCatching { repo.getLatestRecoveryPlan(user, link.patientId) }.getOrNull() }
-            val schedule = scheduleDef.await()
-            val meds = medsDef.await()
-            val callLogs = callLogsDef.await()
-            val emergencies = emergenciesDef.await()
-            val plan = planDef.await()
-            _uiState.update {
-                it.copy(
-                    selectedPatientSchedule = schedule,
-                    selectedPatientReminders = meds,
-                    selectedPatientCallLogs = callLogs,
-                    selectedPatientEmergencies = emergencies,
-                    selectedPatientPlan = plan
-                )
+            CaregiverPatientDetail(
+                link = link,
+                schedule = scheduleDef.await(),
+                reminders = medsDef.await(),
+                callLogs = callLogsDef.await(),
+                emergencies = emergenciesDef.await(),
+                plan = planDef.await()
+            )
+        }
+    }
+
+    private suspend fun loadCaregiverPatientDetail(link: CaregiverPatientLink) {
+        val user = _uiState.value.user ?: return
+        val detail = fetchCaregiverPatientDetail(user, link)
+        _uiState.update { state ->
+            val updatedMap = state.caregiverPatientDetails.toMutableMap().apply {
+                put(link.patientId, detail)
             }
+            state.copy(
+                caregiverPatientDetails = updatedMap,
+                selectedPatientSchedule = if (state.selectedCaregiverPatient?.patientId == link.patientId) detail.schedule else state.selectedPatientSchedule,
+                selectedPatientReminders = if (state.selectedCaregiverPatient?.patientId == link.patientId) detail.reminders else state.selectedPatientReminders,
+                selectedPatientCallLogs = if (state.selectedCaregiverPatient?.patientId == link.patientId) detail.callLogs else state.selectedPatientCallLogs,
+                selectedPatientEmergencies = if (state.selectedCaregiverPatient?.patientId == link.patientId) detail.emergencies else state.selectedPatientEmergencies,
+                selectedPatientPlan = if (state.selectedCaregiverPatient?.patientId == link.patientId) detail.plan else state.selectedPatientPlan
+            )
         }
     }
 

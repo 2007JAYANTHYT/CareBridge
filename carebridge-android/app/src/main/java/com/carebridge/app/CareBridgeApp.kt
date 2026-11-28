@@ -27,6 +27,8 @@ class CareBridgeApp : Application() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Scheduled MediVox medication reminder alerts"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 900L, 250L, 900L, 250L, 900L, 450L)
             }
             val sosChannel = NotificationChannel(
                 CHANNEL_EMERGENCY,
@@ -34,6 +36,8 @@ class CareBridgeApp : Application() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Urgent emergency SOS & unanswered call alerts"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 900L, 250L, 900L, 250L, 900L, 450L)
             }
             mgr.createNotificationChannel(medChannel)
             mgr.createNotificationChannel(sosChannel)

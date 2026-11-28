@@ -1,5 +1,7 @@
 let caregiverPatients = [];
+let caregiverPatientDetails = {};
 let selectedPatientId = null;
+let selectedPatientFilter = 'ALL';
 let caregiverAlertTimer = null;
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -33,7 +35,17 @@ function setupCaregiverPatientLinking() {
   const patientSelect = document.getElementById('patientSelect');
   if (patientSelect) {
     patientSelect.addEventListener('change', (e) => {
-      if (e.target.value) selectPatient(e.target.value);
+      const val = e.target.value;
+      if (val === 'ALL') {
+        selectedPatientFilter = 'ALL';
+        renderAllPatientSections();
+        if (caregiverPatients.length > 0) {
+          selectPatient(caregiverPatients[0].id, { keepFilterAll: true });
+        }
+      } else if (val) {
+        selectedPatientFilter = String(val);
+        selectPatient(val);
+      }
     });
   }
 
@@ -44,7 +56,7 @@ function setupCaregiverPatientLinking() {
 
   const addTabletBtn = document.getElementById('addTabletCaregiverBtn');
   if (addTabletBtn) {
-    addTabletBtn.addEventListener('click', openAddTabletModal);
+    addTabletBtn.addEventListener('click', () => openAddTabletModal(selectedPatientId));
   }
 
   const callLangSelect = document.getElementById('caregiverPatientCallLangSelect');
@@ -137,13 +149,21 @@ function openLinkPatientModal() {
   }
 }
 
-function openAddTabletModal() {
-  if (!selectedPatientId) {
+function openAddTabletModal(targetPatientId = null) {
+  const modalPatientId = targetPatientId || selectedPatientId;
+  if (!modalPatientId) {
     showToast('Select a connected patient first', 'warning');
     return;
   }
+  selectedPatientId = modalPatientId;
+  const cachedDetail = caregiverPatientDetails[String(modalPatientId)];
+  const patientName = (cachedDetail && cachedDetail.patient && cachedDetail.patient.name) || 'Patient';
   const patientCallLangSelect = document.getElementById('caregiverPatientCallLangSelect');
-  const defaultCallLang = (patientCallLangSelect && patientCallLangSelect.value) || 'en';
+  const defaultCallLang =
+    (cachedDetail && cachedDetail.callLanguage) ||
+    (cachedDetail && cachedDetail.patient && cachedDetail.patient.preferred_language) ||
+    (patientCallLangSelect && patientCallLangSelect.value) ||
+    'en';
   const html = `
     <div class="form-group">
       <label for="tabletMedName">Medicine / Tablet Name</label>
@@ -210,7 +230,7 @@ function openAddTabletModal() {
     </div>
   `;
 
-  showModal('+ Add Medicine & Schedule', html, async () => {
+  showModal(`+ Add Medicine for ${escapeHtml(patientName)}`, html, async () => {
     const medicine_name = document.getElementById('tabletMedName').value.trim();
     const dose = document.getElementById('tabletDose').value.trim();
     const timing = document.getElementById('tabletTiming').value.trim();
@@ -231,7 +251,7 @@ function openAddTabletModal() {
       const res = await apiCall('/api/medications', {
         method: 'POST',
         body: JSON.stringify({
-          patient_id: Number(selectedPatientId),
+          patient_id: Number(modalPatientId),
           medicine_name,
           dose,
           timing,
@@ -243,8 +263,8 @@ function openAddTabletModal() {
           tz_offset_minutes: nowLocal.getTimezoneOffset()
         })
       });
-      showToast((res && res.message) || 'Medicine & schedule saved!', 'success');
-      await selectPatient(selectedPatientId);
+      showToast((res && res.message) || `Medicine & schedule saved for ${patientName}!`, 'success');
+      await loadCaregiverDashboard();
     } catch (err) {
       showToast(err.message || t('error'), 'error');
       return false;
@@ -299,6 +319,35 @@ function openAddTabletModal() {
   }
 }
 
+async function fetchDetailForPatient(p) {
+  if (!p || p.consentStatus !== 'granted') {
+    return {
+      patient: p,
+      activeMedications: [],
+      schedule: [],
+      missedCalls: [],
+      adherence: { adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 },
+      callLanguage: (p && p.preferred_language) || 'en',
+    };
+  }
+  const [medsRes, adherenceRes] = await Promise.allSettled([
+    apiCall(`/api/caregiver/patients/${p.id}/medications`),
+    apiCall(`/api/caregiver/patients/${p.id}/adherence`)
+  ]);
+  const medData = medsRes.status === 'fulfilled' && medsRes.value ? medsRes.value : {};
+  const adhData = adherenceRes.status === 'fulfilled' && adherenceRes.value
+    ? adherenceRes.value
+    : { adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 };
+  return {
+    patient: p,
+    activeMedications: medData.active_medications || [],
+    schedule: medData.schedule || medData.medications || [],
+    missedCalls: medData.missed_calls || [],
+    adherence: adhData,
+    callLanguage: medData.patient_call_language || p.preferred_language || 'en',
+  };
+}
+
 async function loadCaregiverDashboard() {
   showLoading();
   try {
@@ -310,14 +359,31 @@ async function loadCaregiverDashboard() {
 
     if (patientsRes.status === 'fulfilled' && patientsRes.value) {
       caregiverPatients = patientsRes.value.patients || [];
+      caregiverPatientDetails = {};
+
+      if (caregiverPatients.length > 0) {
+        const fetched = await Promise.all(caregiverPatients.map((p) => fetchDetailForPatient(p)));
+        fetched.forEach((detail) => {
+          if (detail && detail.patient) {
+            caregiverPatientDetails[String(detail.patient.id)] = detail;
+          }
+        });
+      }
+
       renderPatientList(caregiverPatients);
 
       if (caregiverPatients.length > 0) {
-        const targetId = selectedPatientId || caregiverPatients[0].id;
-        await selectPatient(targetId);
+        const targetId = selectedPatientId && caregiverPatients.some(p => String(p.id) === String(selectedPatientId))
+          ? selectedPatientId
+          : caregiverPatients[0].id;
+        selectedPatientId = targetId;
+        await selectPatient(targetId, { keepFilterAll: selectedPatientFilter === 'ALL' });
+      } else {
+        renderAllPatientSections();
       }
     } else {
       renderPatientList([]);
+      renderAllPatientSections();
     }
 
     if (alertsRes.status === 'fulfilled' && alertsRes.value) {
@@ -343,23 +409,208 @@ async function loadCaregiverDashboard() {
 function renderPatientList(patients) {
   const selectEl = document.getElementById('patientSelect');
   if (selectEl) {
-    const current = selectedPatientId || selectEl.value;
-    selectEl.innerHTML = `<option value="">${escapeHtml(t('select_patient_placeholder'))}</option>` +
+    const allOpt = patients.length
+      ? `<option value="ALL">All Patients (${patients.length}) — Separate Lists</option>`
+      : `<option value="">${escapeHtml(t('select_patient_placeholder'))}</option>`;
+    selectEl.innerHTML = allOpt +
       patients.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.consentStatus === 'granted' ? t('consentGranted') : t('consentPending'))})</option>`).join('');
-    if (current && patients.some(p => String(p.id) === String(current))) {
-      selectEl.value = current;
+    if (selectedPatientFilter === 'ALL' && patients.length) {
+      selectEl.value = 'ALL';
+    } else if (selectedPatientFilter && patients.some(p => String(p.id) === String(selectedPatientFilter))) {
+      selectEl.value = selectedPatientFilter;
     } else if (patients.length) {
-      selectEl.value = patients[0].id;
+      selectEl.value = 'ALL';
     }
   }
 }
 
-async function selectPatient(patientId) {
+function renderAllPatientSections() {
+  const rulesContainer = document.getElementById('caregiverScheduleRules');
+  const container = document.getElementById('caregiverMedList') || document.getElementById('medicationScheduleList');
+  if (!container) return;
+
+  if (!caregiverPatients.length) {
+    if (rulesContainer) rulesContainer.innerHTML = '';
+    container.innerHTML = `<p class="empty-state">${escapeHtml(t('no_patient_meds'))}</p>`;
+    return;
+  }
+
+  const patientsToShow = (selectedPatientFilter && selectedPatientFilter !== 'ALL')
+    ? caregiverPatients.filter(p => String(p.id) === String(selectedPatientFilter))
+    : caregiverPatients;
+
+  if (rulesContainer) rulesContainer.innerHTML = '';
+
+  container.innerHTML = patientsToShow.map((p) => {
+    const detail = caregiverPatientDetails[String(p.id)] || {
+      patient: p,
+      activeMedications: [],
+      schedule: [],
+      missedCalls: [],
+      adherence: { adherenceRate: 0 },
+      callLanguage: p.preferred_language || 'en',
+    };
+    const hasConsent = p.consentStatus === 'granted';
+    const adhStats = detail.adherence && (detail.adherence.adherence || detail.adherence);
+    const rate = adhStats && adhStats.adherenceRate !== undefined ? Math.round(Number(adhStats.adherenceRate)) : 0;
+    const activeMeds = detail.activeMedications || [];
+    const missedCalls = detail.missedCalls || [];
+    const sched = detail.schedule || [];
+
+    return `
+      <div class="card mb-2" style="padding:14px; border:1px solid var(--border); box-shadow:none;" data-patient-panel="${escapeHtml(p.id)}">
+        <div class="flex-between" style="flex-wrap:wrap; gap:8px; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid var(--border-light);">
+          <div>
+            <strong style="font-size:1.05rem; color:var(--primary);">👤 ${escapeHtml(p.name)}</strong>
+            <span class="badge ${hasConsent ? 'badge-success' : 'badge-warning'}" style="margin-left:6px;">
+              ${hasConsent ? `${rate}% Adherence` : escapeHtml(t('consentPending'))}
+            </span>
+          </div>
+          ${hasConsent ? `
+            <div class="flex gap-1" style="align-items:center; flex-wrap:wrap;">
+              <select class="form-control per-patient-call-lang" data-patient-id="${escapeHtml(p.id)}" style="width:auto; padding:4px 8px; font-size:0.8rem;">
+                <option value="en" ${detail.callLanguage === 'en' ? 'selected' : ''}>🗣️ English</option>
+                <option value="te" ${detail.callLanguage === 'te' ? 'selected' : ''}>🗣️ తెలుగు</option>
+                <option value="hi" ${detail.callLanguage === 'hi' ? 'selected' : ''}>🗣️ हिंदी</option>
+                <option value="kn" ${detail.callLanguage === 'kn' ? 'selected' : ''}>🗣️ ಕನ್ನಡ</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm per-patient-add-med-btn" data-patient-id="${escapeHtml(p.id)}">+ Add Medicine</button>
+            </div>
+          ` : ''}
+        </div>
+
+        ${!hasConsent ? `
+          <p class="empty-state" style="padding:10px 0;">Waiting for ${escapeHtml(p.name)} to grant consent before showing tablets &amp; reminders.</p>
+        ` : `
+          <div style="margin-bottom:10px;">
+            <strong style="font-size:0.88rem;">Tablets &amp; Schedules for ${escapeHtml(p.name)} (${activeMeds.length})</strong>
+            ${activeMeds.length ? activeMeds.map((med) => `
+              <div class="medication-card" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px;">
+                <div class="med-info">
+                  <div class="med-name">
+                    <strong>${escapeHtml(med.medicine_name)}</strong>
+                    <span class="badge badge-primary">${escapeHtml(med.dose || '1 tablet')}</span>
+                  </div>
+                  <div class="med-time">
+                    ⏰ ${escapeHtml(typeof formatTiming12Hour === 'function' ? formatTiming12Hour(med.timing || '08:00 AM') : (med.timing || '08:00 AM'))} • ${escapeHtml(med.duration_days || 7)} day(s)
+                    ${med.special_instructions ? ` • ${escapeHtml(med.special_instructions)}` : ''}
+                  </div>
+                </div>
+                <div class="flex gap-1" style="align-items:center;">
+                  <select class="form-control schedule-call-lang-select" data-med-id="${escapeHtml(med.id)}" style="width:auto; padding:4px 8px; font-size:0.82rem;">
+                    <option value="en" ${(med.call_language || 'en') === 'en' ? 'selected' : ''}>🗣️ English</option>
+                    <option value="te" ${med.call_language === 'te' ? 'selected' : ''}>🗣️ తెలుగు</option>
+                    <option value="hi" ${med.call_language === 'hi' ? 'selected' : ''}>🗣️ हिंदी</option>
+                    <option value="kn" ${med.call_language === 'kn' ? 'selected' : ''}>🗣️ ಕನ್ನಡ</option>
+                  </select>
+                  <button type="button" class="btn btn-sm btn-outline-danger remove-sched-med-btn" data-med-id="${escapeHtml(med.id)}">Remove</button>
+                </div>
+              </div>
+            `).join('') : `<p class="empty-state" style="padding:6px 0;">No tablets added for ${escapeHtml(p.name)} yet.</p>`}
+          </div>
+
+          ${missedCalls.length ? `
+            <div style="margin-bottom:10px;">
+              <strong style="font-size:0.88rem; color:#dc2626;">📵 Missed / Not Lifted Calls (${missedCalls.length})</strong>
+              ${missedCalls.slice(0, 4).map((mc) => `
+                <div class="medication-card status-missed" style="margin-top:6px; border-left:4px solid #dc2626;">
+                  <div class="med-info">
+                    <div class="med-name">
+                      <span>${escapeHtml(mc.medicine_name || 'Medication')}</span>
+                      <span class="badge badge-danger">MISSED CALL (NOT LIFTED)</span>
+                    </div>
+                    <div class="med-time">
+                      📞 Ring at ${formatTime(mc.started_at || mc.scheduled_time)} • ${escapeHtml(mc.dose || '')}
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <div>
+            <strong style="font-size:0.88rem;">Today's Dose Reminders (${sched.length})</strong>
+            ${sched.length ? sched.map((med) => {
+              const rawStatus = (med.status || 'pending').toLowerCase();
+              const status = rawStatus === 'taken' ? 'completed' : rawStatus;
+              const badgeClass = status === 'completed' ? 'badge-success' : status === 'missed' ? 'badge-danger' : status === 'snoozed' ? 'badge-info' : 'badge-warning';
+              return `
+                <div class="medication-card status-${status}" style="margin-top:6px;">
+                  <div class="status-strip ${status === 'completed' ? 'taken' : status}"></div>
+                  <div class="med-info">
+                    <div class="med-name">
+                      <span>${escapeHtml(med.medicine_name || med.medicineName)}</span>
+                      <span class="badge badge-primary">${escapeHtml(med.dose || '')}</span>
+                      <span class="badge ${badgeClass}">${escapeHtml(t(status))}</span>
+                    </div>
+                    <div class="med-time">
+                      ${formatTime(med.scheduled_time || med.timing)}
+                      ${med.takenAt ? ` • Confirmed: ${formatDateTime(med.takenAt)}` : ''}
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('') : `<p class="empty-state" style="padding:6px 0;">No reminders scheduled today for ${escapeHtml(p.name)}.</p>`}
+          </div>
+        `}
+      </div>
+    `;
+  }).join('');
+
+  container.querySelectorAll('.per-patient-add-med-btn').forEach((btn) => {
+    btn.addEventListener('click', () => openAddTabletModal(btn.dataset.patientId));
+  });
+
+  container.querySelectorAll('.per-patient-call-lang').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      try {
+        await apiCall(`/api/caregiver/patients/${sel.dataset.patientId}/call-language`, {
+          method: 'PUT',
+          body: JSON.stringify({ call_language: sel.value })
+        });
+        showToast('Patient default call language updated!', 'success');
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      }
+    });
+  });
+
+  container.querySelectorAll('.schedule-call-lang-select').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      try {
+        await apiCall(`/api/medications/${sel.dataset.medId}/call-language`, {
+          method: 'PATCH',
+          body: JSON.stringify({ call_language: sel.value })
+        });
+        showToast('Medicine call language updated!', 'success');
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      }
+    });
+  });
+
+  container.querySelectorAll('.remove-sched-med-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await apiCall(`/api/medications/${btn.dataset.medId}`, { method: 'DELETE' });
+        showToast('Medicine removed from schedule', 'info');
+        await loadCaregiverDashboard();
+      } catch (err) {
+        showToast(err.message || t('error'), 'error');
+      }
+    });
+  });
+}
+
+async function selectPatient(patientId, { keepFilterAll = false } = {}) {
   if (!patientId) return;
   selectedPatientId = patientId;
+  if (!keepFilterAll) selectedPatientFilter = String(patientId);
 
   const selectEl = document.getElementById('patientSelect');
-  if (selectEl) selectEl.value = patientId;
+  if (selectEl) {
+    selectEl.value = (keepFilterAll || selectedPatientFilter === 'ALL') ? 'ALL' : patientId;
+  }
 
   const patientObj = caregiverPatients.find(p => String(p.id) === String(patientId));
   const consentBanner = document.getElementById('consentSection');
@@ -386,36 +637,19 @@ async function selectPatient(patientId) {
   }
 
   if (!hasConsent) {
-    renderActiveScheduleRules([]);
-    renderMedicationSchedule([]);
     renderAdherenceStats({ adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 });
+    renderAllPatientSections();
     return;
   }
 
   try {
-    const [medsRes, adherenceRes] = await Promise.allSettled([
-      apiCall(`/api/caregiver/patients/${patientId}/medications`),
-      apiCall(`/api/caregiver/patients/${patientId}/adherence`)
-    ]);
-
-    if (medsRes.status === 'fulfilled' && medsRes.value) {
-      if (callLangSelect && medsRes.value.patient_call_language) {
-        callLangSelect.value = medsRes.value.patient_call_language;
-      }
-      renderActiveScheduleRules(medsRes.value.active_medications || []);
-      const meds = medsRes.value.schedule || medsRes.value.medications || [];
-      const missedCalls = medsRes.value.missed_calls || [];
-      renderMedicationSchedule(meds, missedCalls);
-    } else {
-      renderActiveScheduleRules([]);
-      renderMedicationSchedule([], []);
+    const detail = await fetchDetailForPatient(patientObj);
+    caregiverPatientDetails[String(patientId)] = detail;
+    if (callLangSelect && detail.callLanguage) {
+      callLangSelect.value = detail.callLanguage;
     }
-
-    if (adherenceRes.status === 'fulfilled' && adherenceRes.value) {
-      renderAdherenceStats(adherenceRes.value);
-    } else {
-      renderAdherenceStats({ adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 });
-    }
+    renderAdherenceStats(detail.adherence || { adherenceRate: 0, total: 0, taken: 0, missed: 0, snoozed: 0 });
+    renderAllPatientSections();
   } catch (err) {
     showToast(err.message || t('error'), 'error');
   }

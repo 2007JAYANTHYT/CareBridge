@@ -179,6 +179,7 @@ function openInAppMedicationCallUI(call) {
         body: dose ? `Time to take ${medName} (${dose}). Tap to answer.` : `Time for ${medName}. Tap to answer.`,
         icon: '/icon.svg',
         tag: `medivox-call-${call.id || call.reminder_id || medName}`,
+        vibrate: [850, 200, 850, 200, 850],
         requireInteraction: true,
       });
       n.onclick = () => {
@@ -354,11 +355,32 @@ function closeInAppCallOverlay(call) {
 
 // ── Web Audio Ringtone ────────────────────────────────────────────────
 
+function triggerCallVibration() {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate([850, 200, 850, 200, 850, 350]);
+    } catch (_) {}
+  }
+}
+
+function stopCallVibration() {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(0);
+    } catch (_) {}
+  }
+}
+
 function startRingtone() {
   stopRingtone();
-  if (ringtoneMuted) return;
+  triggerCallVibration();
+  if (ringtoneMuted) {
+    ringtoneInterval = setInterval(triggerCallVibration, 3600);
+    return;
+  }
 
   const playChime = () => {
+    triggerCallVibration();
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) return;
@@ -368,18 +390,22 @@ function startRingtone() {
       }
 
       const now = audioCtx.currentTime;
-      [440, 523.25].forEach((freq, i) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + i * 0.18);
-        gain.gain.setValueAtTime(0.001, now + i * 0.18);
-        gain.gain.exponentialRampToValueAtTime(0.08, now + i * 0.18 + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.18 + 0.3);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(now + i * 0.18);
-        osc.stop(now + i * 0.18 + 0.32);
+      // Default melodic dual-tone phone ringtone (two crisp bursts per cycle)
+      [0, 0.42].forEach((offset) => {
+        [440, 480].forEach((freq) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + offset);
+          gain.gain.setValueAtTime(0.001, now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.18, now + offset + 0.03);
+          gain.gain.setValueAtTime(0.18, now + offset + 0.28);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.34);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.35);
+        });
       });
     } catch (_) {
       // Autoplay policy may block before user gesture; UI stays active
@@ -387,10 +413,11 @@ function startRingtone() {
   };
 
   playChime();
-  ringtoneInterval = setInterval(playChime, 2200);
+  ringtoneInterval = setInterval(playChime, 3400);
 }
 
 function stopRingtone() {
+  stopCallVibration();
   if (ringtoneInterval) {
     clearInterval(ringtoneInterval);
     ringtoneInterval = null;

@@ -38,6 +38,7 @@ import com.carebridge.app.ui.components.StatusPill
 import com.carebridge.app.ui.components.statusColors
 import com.carebridge.app.ui.theme.*
 import com.carebridge.app.viewmodel.CareBridgeUiState
+import com.carebridge.app.viewmodel.CaregiverPatientDetail
 
 @Composable
 fun CaregiverDashboardScreen(
@@ -56,27 +57,27 @@ fun CaregiverDashboardScreen(
 ) {
     val s = Strings.forLang(uiState.language)
     var showLinkDialog by remember { mutableStateOf(false) }
-    var showAddTabletDialog by remember { mutableStateOf(false) }
+    var addTabletForPatient by remember { mutableStateOf<CaregiverPatientLink?>(null) }
+    var uploadRxForPatientId by remember { mutableStateOf<String?>(null) }
+    var showAllPatients by remember { mutableStateOf(true) }
     var resolvingEventId by remember { mutableStateOf<Long?>(null) }
 
     val selected = uiState.selectedCaregiverPatient
     val docPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val pId = selected?.patientId
+        val pId = uploadRxForPatientId ?: selected?.patientId
         if (uri != null && pId != null) {
             onUploadPatientRx(uri, pId)
         }
     }
-    val adherence = remember(uiState.selectedPatientReminders) {
-        val list = uiState.selectedPatientReminders
-        AdherenceSummary(
-            total = list.size,
-            taken = list.count { it.status == "completed" },
-            pending = list.count { it.status == "pending" || it.status == "calling" },
-            snoozed = list.count { it.status == "snoozed" },
-            missed = list.count { it.status == "missed" }
-        )
+
+    val patientsToDisplay = remember(showAllPatients, uiState.caregiverPatients, selected) {
+        if (showAllPatients) {
+            uiState.caregiverPatients
+        } else {
+            listOfNotNull(selected ?: uiState.caregiverPatients.firstOrNull())
+        }
     }
 
     LazyColumn(
@@ -86,8 +87,8 @@ fun CaregiverDashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Patient Selector + Link Button
-        item {
+        // Header + All/Patient Filter Chips + Link Patient
+        item(key = "cg_header") {
             ElevatedCard(shape = RoundedCornerShape(18.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -110,176 +111,33 @@ fun CaregiverDashboardScreen(
                             color = TextSecondary
                         )
                     } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = showAllPatients,
+                                onClick = { showAllPatients = true },
+                                label = { Text("All (${uiState.caregiverPatients.size})") }
+                            )
                             uiState.caregiverPatients.forEach { link ->
                                 FilterChip(
-                                    selected = selected?.patientId == link.patientId,
-                                    onClick = { onSelectPatient(link) },
+                                    selected = !showAllPatients && selected?.patientId == link.patientId,
+                                    onClick = {
+                                        showAllPatients = false
+                                        onSelectPatient(link)
+                                    },
                                     label = { Text(link.patientName.ifBlank { link.patientEmail }) }
                                 )
                             }
                         }
                     }
-
-                    if (selected != null && selected.consentGranted) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { showAddTabletDialog = true },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(s.addTablet, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = { docPickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Upload Rx", fontSize = 12.sp)
-                            }
-                        }
-                    }
                 }
             }
         }
 
-        // Unverified Extracted Plan for Connected Patient
-        val pendingPlan = uiState.selectedPatientPlan
-        if (selected != null && selected.consentGranted && pendingPlan != null && !pendingPlan.verified) {
-            item {
-                ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MedicalBlueLight)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Uploaded Rx Ready to Verify (${pendingPlan.medications.size} meds)", fontWeight = FontWeight.Bold, color = MedicalBlue)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        pendingPlan.medications.forEach { m ->
-                            Text("• ${m.medicineName} (${m.dose}) — ${LocalDatabaseHelper.formatTiming12Hour(m.timing)}", fontSize = 12.sp, color = TextPrimary)
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
-                            onClick = { onVerifyPatientPlan(pendingPlan) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen)
-                        ) {
-                            Text("Verify & Schedule Tablets for ${selected.patientName}")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Consent Guard
-        if (selected != null && !selected.consentGranted) {
-            item {
-                ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MedicalAmberLight)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Patient Consent Required", fontWeight = FontWeight.Bold, color = MedicalAmber)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "${selected.patientName} must grant data-sharing consent from their MediVox app before protected medical details are visible.",
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        // Adherence Card
-        if (selected != null && selected.consentGranted) {
-            item {
-                ElevatedCard(shape = RoundedCornerShape(18.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(s.adherenceTitle, style = MaterialTheme.typography.titleMedium)
-                            Text("${adherence.adherencePercent}%", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = MedicalGreen)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { adherence.adherencePercent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp),
-                            color = MedicalGreen
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "${s.taken}: ${adherence.taken} • ${s.pending}: ${adherence.pending} • ${s.snoozed}: ${adherence.snoozed} • ${s.missed}: ${adherence.missed}",
-                            fontSize = 12.sp,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        // Active Emergency Alerts
-        val activeEmergencies = uiState.selectedPatientEmergencies.filter { it.status != "resolved" }
-        if (activeEmergencies.isNotEmpty()) {
-            item { Text("Emergency SOS Alerts", style = MaterialTheme.typography.titleMedium, color = EmergencyRed) }
-            items(activeEmergencies, key = { it.id }) { ev ->
-                ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("SOS: ${ev.patientName.ifBlank { selected?.patientName ?: "Patient" }}", fontWeight = FontWeight.Bold, color = EmergencyRed)
-                            StatusPill(ev.status.uppercase(), CardWhite, EmergencyRed)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            if (ev.latitude != null && ev.longitude != null) {
-                                "GPS: ${"%.4f".format(ev.latitude)}, ${"%.4f".format(ev.longitude)}"
-                            } else {
-                                s.locationUnavailable
-                            },
-                            fontSize = 12.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        ev.callLogs.forEach { cl ->
-                            val (bg, fg) = statusColors(cl.callStatus)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("📞 ${cl.contactName} (${cl.contactPhone})", fontSize = 12.sp)
-                                StatusPill(cl.callStatus.uppercase(), bg, fg)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (ev.status == "active") {
-                                Button(
-                                    onClick = { onAcknowledgeEmergency(ev.id) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MedicalAmber),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(s.acknowledge)
-                                }
-                            }
-                            Button(
-                                onClick = { resolvingEventId = ev.id },
-                                colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(s.resolve)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Centralized Alert Feed (Missed Medication + SOS Unanswered)
-        item {
+        // Centralized Alert Feed (Missed Call & SOS Notifications)
+        item(key = "cg_alerts_header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MedicalBlue, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -288,9 +146,9 @@ fun CaregiverDashboardScreen(
         }
 
         if (uiState.notifications.isEmpty()) {
-            item { Text("No missed-call or SOS alerts.", color = TextSecondary) }
+            item(key = "cg_no_alerts") { Text("No missed-call or SOS alerts.", color = TextSecondary) }
         } else {
-            items(uiState.notifications, key = { it.id }) { n ->
+            items(uiState.notifications.take(8), key = { "notif_${it.id}" }) { n ->
                 val isUrgent = n.type.startsWith("emergency") || n.type == "medication_problem" || n.type == "medication_missed"
                 ElevatedCard(
                     shape = RoundedCornerShape(14.dp),
@@ -316,116 +174,310 @@ fun CaregiverDashboardScreen(
             }
         }
 
-        // Missed / Not-Lifted Voice Calls for Selected Patient
-        val missedCalls = uiState.selectedPatientCallLogs.filter {
-            it.callStatus.equals("unanswered", ignoreCase = true) ||
-                it.callStatus.equals("no-answer", ignoreCase = true) ||
-                it.callStatus.equals("failed", ignoreCase = true)
-        }
-        if (selected != null && selected.consentGranted && missedCalls.isNotEmpty()) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PhoneMissed, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Missed / Not Lifted Calls (${missedCalls.size})", style = MaterialTheme.typography.titleMedium, color = EmergencyRed)
+        // Dedicated Separate Care & Tablets Section per Patient
+        patientsToDisplay.forEach { link ->
+            val detail = uiState.caregiverPatientDetails[link.patientId]
+                ?: if (link.patientId == selected?.patientId) {
+                    CaregiverPatientDetail(
+                        link = link,
+                        schedule = uiState.selectedPatientSchedule,
+                        reminders = uiState.selectedPatientReminders,
+                        callLogs = uiState.selectedPatientCallLogs,
+                        emergencies = uiState.selectedPatientEmergencies,
+                        plan = uiState.selectedPatientPlan
+                    )
+                } else {
+                    CaregiverPatientDetail(link = link)
                 }
-            }
-            items(missedCalls, key = { "missed_${it.id}" }) { callLog ->
-                val callTime = remember(callLog.timestampMillis) {
-                    java.text.SimpleDateFormat("hh:mm a, MMM dd", java.util.Locale.getDefault())
-                        .format(java.util.Date(callLog.timestampMillis))
-                }
-                ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(callLog.medicineName.ifBlank { "Medication Voice Call" }, fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text("Ring at $callTime • Call not lifted", fontSize = 12.sp, color = TextSecondary)
-                        }
-                        StatusPill("MISSED CALL", CardWhite, EmergencyRed)
-                    }
-                }
-            }
-        }
 
-        // Patient's Persistent Medicine Schedule (with AI Call Language & Remove controls)
-        if (selected != null && selected.consentGranted && uiState.selectedPatientSchedule.isNotEmpty()) {
-            item { Text("Medicine Schedule (${uiState.selectedPatientSchedule.size})", style = MaterialTheme.typography.titleMedium) }
-            items(uiState.selectedPatientSchedule, key = { "sched_${it.id}" }) { item ->
-                var langExpanded by remember { mutableStateOf(false) }
-                ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+            val pReminders = detail.reminders
+            val adherence = AdherenceSummary(
+                total = pReminders.size,
+                taken = pReminders.count { it.status == "completed" },
+                pending = pReminders.count { it.status == "pending" || it.status == "calling" },
+                snoozed = pReminders.count { it.status == "snoozed" },
+                missed = pReminders.count { it.status == "missed" }
+            )
+            val pMissedCalls = detail.callLogs.filter {
+                it.callStatus.equals("unanswered", ignoreCase = true) ||
+                    it.callStatus.equals("no-answer", ignoreCase = true) ||
+                    it.callStatus.equals("failed", ignoreCase = true)
+            }
+            val pActiveEmergencies = detail.emergencies.filter { it.status != "resolved" }
+            val displayName = link.patientName.ifBlank { link.patientEmail }
+
+            // Patient Section Banner + Quick Add Tablet / Upload Rx for THIS patient
+            item(key = "patient_banner_${link.patientId}") {
+                ElevatedCard(shape = RoundedCornerShape(18.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${item.medicineName} • ${item.dose}", fontWeight = FontWeight.Bold)
+                                Text(displayName, style = MaterialTheme.typography.titleLarge, color = MedicalBlue)
                                 Text(
-                                    "${LocalDatabaseHelper.formatTiming12Hour(item.timing)} • ${item.frequency} • ${item.durationDays} days",
+                                    "${link.relationship.ifBlank { "Patient" }} • Tablets: ${detail.schedule.size} • Reminders: ${pReminders.size}",
                                     fontSize = 12.sp,
                                     color = TextSecondary
                                 )
-                                if (item.specialInstructions.isNotBlank()) {
-                                    Text(item.specialInstructions, fontSize = 12.sp, color = MedicalBlue)
-                                }
                             }
-                            IconButton(onClick = { onRemoveMedicine(item.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove medicine", tint = EmergencyRed)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box {
-                            AssistChip(
-                                onClick = { langExpanded = true },
-                                label = { Text("AI Call Language: ${item.callLanguage.nativeName}", fontSize = 12.sp) }
+                            StatusPill(
+                                if (link.consentGranted) "${adherence.adherencePercent}% Adherence" else "Consent Pending",
+                                if (link.consentGranted) MedicalGreenLight else MedicalAmberLight,
+                                if (link.consentGranted) MedicalGreen else MedicalAmber
                             )
-                            DropdownMenu(expanded = langExpanded, onDismissRequest = { langExpanded = false }) {
-                                AppLanguage.entries.forEach { langOpt ->
-                                    DropdownMenuItem(
-                                        text = { Text("${langOpt.nativeName} (${langOpt.code.uppercase()})") },
-                                        onClick = {
-                                            langExpanded = false
-                                            onUpdateMedCallLanguage(item.id, langOpt)
-                                        }
-                                    )
+                        }
+
+                        if (!link.consentGranted) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                "$displayName must grant data-sharing consent from their MediVox app before medical schedules are visible.",
+                                fontSize = 13.sp,
+                                color = MedicalAmber
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { adherence.adherencePercent / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp),
+                                color = MedicalGreen
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "${s.taken}: ${adherence.taken} • ${s.pending}: ${adherence.pending} • ${s.snoozed}: ${adherence.snoozed} • ${s.missed}: ${adherence.missed}",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { addTabletForPatient = link },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(s.addTablet, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        uploadRxForPatientId = link.patientId
+                                        docPickerLauncher.launch(arrayOf("application/pdf", "image/*"))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Upload Rx", fontSize = 12.sp)
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Patient's Scheduled Dose Reminders
-        if (selected != null && selected.consentGranted && uiState.selectedPatientReminders.isNotEmpty()) {
-            item { Text(s.todaysMeds, style = MaterialTheme.typography.titleMedium) }
-            items(uiState.selectedPatientReminders, key = { it.id }) { rem ->
-                val (bg, fg) = statusColors(rem.status)
-                val callLangLabel = AppLanguage.from(rem.callLanguage).nativeName
-                ElevatedCard(shape = RoundedCornerShape(12.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(rem.medicineName, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${rem.dose} • Call: $callLangLabel${rem.patientResponse?.let { " • Patient: $it" } ?: ""}",
-                                fontSize = 12.sp,
-                                color = TextSecondary
-                            )
+            if (link.consentGranted) {
+                val pendingPlan = detail.plan
+                if (pendingPlan != null && !pendingPlan.verified) {
+                    item(key = "rx_${link.patientId}") {
+                        ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MedicalBlueLight)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text("Uploaded Rx Ready to Verify for $displayName (${pendingPlan.medications.size} meds)", fontWeight = FontWeight.Bold, color = MedicalBlue)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                pendingPlan.medications.forEach { m ->
+                                    Text("• ${m.medicineName} (${m.dose}) — ${LocalDatabaseHelper.formatTiming12Hour(m.timing)}", fontSize = 12.sp, color = TextPrimary)
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = { onVerifyPatientPlan(pendingPlan) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen)
+                                ) {
+                                    Text("Verify & Schedule Tablets for $displayName")
+                                }
+                            }
                         }
-                        StatusPill(rem.status.uppercase(), bg, fg)
+                    }
+                }
+
+                if (pActiveEmergencies.isNotEmpty()) {
+                    items(pActiveEmergencies, key = { "em_${link.patientId}_${it.id}" }) { ev ->
+                        ElevatedCard(shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("SOS: $displayName", fontWeight = FontWeight.Bold, color = EmergencyRed)
+                                    StatusPill(ev.status.uppercase(), CardWhite, EmergencyRed)
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    if (ev.latitude != null && ev.longitude != null) {
+                                        "GPS: ${"%.4f".format(ev.latitude)}, ${"%.4f".format(ev.longitude)}"
+                                    } else {
+                                        s.locationUnavailable
+                                    },
+                                    fontSize = 12.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                ev.callLogs.forEach { cl ->
+                                    val (bg, fg) = statusColors(cl.callStatus)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("📞 ${cl.contactName} (${cl.contactPhone})", fontSize = 12.sp)
+                                        StatusPill(cl.callStatus.uppercase(), bg, fg)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (ev.status == "active") {
+                                        Button(
+                                            onClick = { onAcknowledgeEmergency(ev.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = MedicalAmber),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(s.acknowledge)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { resolvingEventId = ev.id },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MedicalGreen),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(s.resolve)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (pMissedCalls.isNotEmpty()) {
+                    item(key = "missed_hdr_${link.patientId}") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PhoneMissed, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("$displayName — Missed Calls (${pMissedCalls.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = EmergencyRed)
+                        }
+                    }
+                    items(pMissedCalls.take(5), key = { "missed_${link.patientId}_${it.id}" }) { callLog ->
+                        val callTime = remember(callLog.timestampMillis) {
+                            java.text.SimpleDateFormat("hh:mm a, MMM dd", java.util.Locale.getDefault())
+                                .format(java.util.Date(callLog.timestampMillis))
+                        }
+                        ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = EmergencyRedLight)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(callLog.medicineName.ifBlank { "Medication Voice Call" }, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    Text("Ring at $callTime • Call not lifted", fontSize = 12.sp, color = TextSecondary)
+                                }
+                                StatusPill("MISSED CALL", CardWhite, EmergencyRed)
+                            }
+                        }
+                    }
+                }
+
+                // Separate Medicine / Tablets List for THIS patient
+                item(key = "sched_hdr_${link.patientId}") {
+                    Text("$displayName — Tablets (${detail.schedule.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                }
+                if (detail.schedule.isEmpty()) {
+                    item(key = "sched_empty_${link.patientId}") {
+                        Text("No tablets scheduled yet for $displayName.", fontSize = 13.sp, color = TextSecondary)
+                    }
+                } else {
+                    items(detail.schedule, key = { "sched_${link.patientId}_${it.id}" }) { item ->
+                        var langExpanded by remember { mutableStateOf(false) }
+                        ElevatedCard(shape = RoundedCornerShape(14.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${item.medicineName} • ${item.dose}", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${LocalDatabaseHelper.formatTiming12Hour(item.timing)} • ${item.frequency} • ${item.durationDays} days",
+                                            fontSize = 12.sp,
+                                            color = TextSecondary
+                                        )
+                                        if (item.specialInstructions.isNotBlank()) {
+                                            Text(item.specialInstructions, fontSize = 12.sp, color = MedicalBlue)
+                                        }
+                                    }
+                                    IconButton(onClick = { onRemoveMedicine(item.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove medicine", tint = EmergencyRed)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Box {
+                                    AssistChip(
+                                        onClick = { langExpanded = true },
+                                        label = { Text("AI Call Language: ${item.callLanguage.nativeName}", fontSize = 12.sp) }
+                                    )
+                                    DropdownMenu(expanded = langExpanded, onDismissRequest = { langExpanded = false }) {
+                                        AppLanguage.entries.forEach { langOpt ->
+                                            DropdownMenuItem(
+                                                text = { Text("${langOpt.nativeName} (${langOpt.code.uppercase()})") },
+                                                onClick = {
+                                                    langExpanded = false
+                                                    onUpdateMedCallLanguage(item.id, langOpt)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Separate Dose Reminders for THIS patient
+                if (pReminders.isNotEmpty()) {
+                    item(key = "rem_hdr_${link.patientId}") {
+                        Text("$displayName — ${s.todaysMeds} (${pReminders.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                    }
+                    items(pReminders.take(10), key = { "rem_${link.patientId}_${it.id}" }) { rem ->
+                        val (bg, fg) = statusColors(rem.status)
+                        val callLangLabel = AppLanguage.from(rem.callLanguage).nativeName
+                        val remTime = remember(rem.scheduledTimeMillis) {
+                            java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault())
+                                .format(java.util.Date(rem.scheduledTimeMillis))
+                        }
+                        ElevatedCard(shape = RoundedCornerShape(12.dp), colors = CardDefaults.elevatedCardColors(containerColor = CardWhite)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rem.medicineName, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "${rem.dose} • $remTime • Call: $callLangLabel${rem.patientResponse?.let { " • Patient: $it" } ?: ""}",
+                                        fontSize = 12.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                                StatusPill(rem.status.uppercase(), bg, fg)
+                            }
+                        }
                     }
                 }
             }
@@ -499,18 +551,18 @@ fun CaregiverDashboardScreen(
         )
     }
 
-    if (showAddTabletDialog && selected != null) {
+    addTabletForPatient?.let { targetPatient ->
         val context = LocalContext.current
-        var medName by remember { mutableStateOf("") }
-        var dose by remember { mutableStateOf("1 tablet") }
-        var timing by remember { mutableStateOf("08:00 AM") }
-        var frequency by remember { mutableStateOf("Once daily") }
-        var durationStr by remember { mutableStateOf("7") }
-        var instructions by remember { mutableStateOf("After food") }
-        var callLanguage by remember { mutableStateOf(selected.preferredLanguage) }
+        var medName by remember(targetPatient.patientId) { mutableStateOf("") }
+        var dose by remember(targetPatient.patientId) { mutableStateOf("1 tablet") }
+        var timing by remember(targetPatient.patientId) { mutableStateOf("08:00 AM") }
+        var frequency by remember(targetPatient.patientId) { mutableStateOf("Once daily") }
+        var durationStr by remember(targetPatient.patientId) { mutableStateOf("7") }
+        var instructions by remember(targetPatient.patientId) { mutableStateOf("After food") }
+        var callLanguage by remember(targetPatient.patientId) { mutableStateOf(targetPatient.preferredLanguage) }
         AlertDialog(
-            onDismissRequest = { showAddTabletDialog = false },
-            title = { Text("Add Medicine for ${selected.patientName}") },
+            onDismissRequest = { addTabletForPatient = null },
+            title = { Text("Add Medicine for ${targetPatient.patientName.ifBlank { targetPatient.patientEmail }}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -636,7 +688,7 @@ fun CaregiverDashboardScreen(
                 Button(onClick = {
                     if (medName.isNotBlank()) {
                         onAddTablet(
-                            selected.patientId,
+                            targetPatient.patientId,
                             ExtractedMedication(
                                 medicineName = medName.trim(),
                                 dose = dose.trim().ifBlank { "1 tablet" },
@@ -647,12 +699,12 @@ fun CaregiverDashboardScreen(
                                 callLanguage = callLanguage.code
                             )
                         )
-                        showAddTabletDialog = false
+                        addTabletForPatient = null
                     }
                 }) { Text("Save Schedule") }
             },
             dismissButton = {
-                TextButton(onClick = { showAddTabletDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { addTabletForPatient = null }) { Text("Cancel") }
             }
         )
     }
